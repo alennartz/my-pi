@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -7,9 +7,8 @@ import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import quotaExtension from "./index.js";
 import { getOrCreateSessionTreeStore, registerSessionTreeStore } from "../subagents/scoped-store.js";
-type Handler = (...args: any[]) => void;
-
-const source = join(import.meta.dirname, "test/fake-quota-source.ts");
+import { registerFakeQuotaPackage } from "./test/package-fixture.js";
+type Handler = (...args: any[]) => void | Promise<void>;
 const dirs: string[] = [];
 const cleanups: (() => Promise<void>)[] = [];
 const day = 86_400_000;
@@ -34,7 +33,7 @@ function nativeProvider(id: string) {
 	} as any;
 }
 
-async function setup(origin: "builtin" | "models.json" | "legacy" | "native", snapshots: any[], mapping: Record<string, string[]> = {}, hard = true) {
+async function setup(origin: "builtin" | "models.json" | "legacy" | "native", snapshots: any[], mapping: Record<string, string[]> = {}, hard = true, extraPolicy: Record<string, unknown> | null = {}, projectTrust?: boolean) {
 	const dir = tempDir();
 	vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("unexpected network request"); }));
 	const id = origin === "builtin" ? "openai" : `test-${origin.replace(".", "-")}`;
@@ -53,7 +52,15 @@ async function setup(origin: "builtin" | "models.json" | "legacy" | "native", sn
 	const original = registry.getProvider(id)!;
 	const before = original.getModels().map((m) => m.id);
 	expect(before.length).toBeGreaterThan(0);
-	writeFileSync(join(dir, "quota-providers.json"), JSON.stringify({ providers: { [id]: { module: source, enforceHardCap: hard, lookaheadHours: 0, maxPollSeconds: 3600 } } }));
+	registerFakeQuotaPackage(dir, [id]);
+	if (projectTrust !== undefined) {
+		mkdirSync(join(dir, ".pi"));
+		writeFileSync(join(dir, ".pi", "settings.json"), readFileSync(join(dir, "settings.json")));
+		writeFileSync(join(dir, "settings.json"), JSON.stringify({ packages: [] }));
+	}
+	if (extraPolicy !== null) {
+		writeFileSync(join(dir, "quota-providers.json"), JSON.stringify({ providers: { [id]: { enforceHardCap: hard, lookaheadHours: 0, maxPollSeconds: 3600, ...extraPolicy } } }));
+	}
 	const cacheDir = join(dir, "cache", "quota-providers", id);
 	mkdirSync(cacheDir, { recursive: true });
 	writeFileSync(join(cacheDir, "usage.json"), JSON.stringify({ writtenAt: Date.now(), snapshots, modelLimitIds: mapping }));
@@ -64,13 +71,14 @@ async function setup(origin: "builtin" | "models.json" | "legacy" | "native", sn
 		on: (name: string, handler: Handler) => events.set(name, handler),
 		registerCommand: (name: string, command: any) => commands.set(name, command),
 		registerProvider: (...args: any[]) => args.length === 1 ? registry.registerProvider(args[0]) : registry.registerProvider(args[0], args[1]),
+		unregisterProvider: (providerId: string) => registry.unregisterProvider(providerId),
 	};
 	await quotaExtension(pi as any);
 	const manager = { getSessionId: () => `session-${dir}` };
-	const ctx = { modelRegistry: registry, sessionManager: manager, hasUI: false, ui: { notify: vi.fn(), setStatus: vi.fn() }, model: model("standard", id) };
-	events.get("session_start")?.({}, ctx);
-	cleanups.push(async () => { events.get("session_shutdown")?.({}, ctx); });
-	return { id, registry, native, other, before, events, commands, ctx, cacheDir };
+	const ctx = { cwd: dir, isProjectTrusted: () => projectTrust ?? true, modelRegistry: registry, sessionManager: manager, hasUI: false, ui: { notify: vi.fn(), setStatus: vi.fn() }, model: model("standard", id) };
+	await events.get("session_start")?.({}, ctx);
+	cleanups.push(async () => { await events.get("session_shutdown")?.({}, ctx); });
+	return { id, registry, native, other, before, events, commands, ctx, cacheDir, pi };
 }
 
 function snapshot(spend: number, limitId?: string) {
@@ -86,6 +94,7 @@ afterEach(async () => {
 	for (const cleanup of cleanups.splice(0)) {await cleanup();}
 	vi.unstubAllEnvs();
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 	for (const dir of dirs.splice(0)) {rmSync(dir, { recursive: true, force: true });}
 });
 
@@ -103,6 +112,51 @@ describe("quota attachments through the provider registry", () => {
 		expect(other.streamSimple).toHaveBeenCalled();
 	});
 
+	it("leaves discovered sources unattached without policy or when disabled", async () => {
+		const unconfigured = await setup("native", [snapshot(10)], {}, true, null);
+		expect(stream(unconfigured.registry, unconfigured.id)).toBe("native-result");
+		const disabled = await setup("native", [snapshot(10)], {}, true, { enabled: false });
+		expect(stream(disabled.registry, disabled.id)).toBe("native-result");
+	});
+
+	it("attaches project sources only when the session trusts the project", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const trusted = await setup("native", [snapshot(10)], {}, true, {}, true);
+		const untrusted = await setup("native", [snapshot(10)], {}, true, {}, false);
+		expect(() => stream(trusted.registry, trusted.id)).toThrow(/quota/i);
+		expect(stream(untrusted.registry, untrusted.id)).toBe("native-result");
+	});
+
+	it("removes an attachment when its package is no longer discovered after reload", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { id, registry, events, ctx, pi } = await setup("native", [snapshot(10)]);
+		expect(() => stream(registry, id)).toThrow(/quota/i);
+		await events.get("session_shutdown")?.({}, ctx);
+		writeFileSync(join(ctx.cwd, "settings.json"), JSON.stringify({ packages: [] }));
+		events.clear();
+		await quotaExtension(pi as any);
+		await events.get("session_start")?.({}, ctx);
+		expect(stream(registry, id)).toBe("native-result");
+	});
+
+	it("warns about a legacy module and uses the discovered source", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { id, registry } = await setup("native", [snapshot(10)], {}, true, { module: "/missing/legacy-source.ts" });
+		expect(warn).toHaveBeenCalledWith(expect.stringMatching(/test-native.*module/i));
+		expect(() => stream(registry, id)).toThrow(/quota/i);
+	});
+
+	it("polls a discovered TypeScript source in the detached runner", async () => {
+		const { events, ctx, cacheDir } = await setup("native", [snapshot(0)]);
+		const usagePath = join(cacheDir, "usage.json");
+		rmSync(usagePath);
+		await events.get("model_select")?.({ model: ctx.model }, ctx);
+		await vi.waitFor(() => expect(existsSync(usagePath)).toBe(true), { timeout: 10_000 });
+		const usage = JSON.parse(readFileSync(usagePath, "utf8"));
+		expect(usage.snapshots[0]).toMatchObject({ limitId: "monthly", spend: 12, quota: 100 });
+		expect(usage.modelLimitIds["premium-model"]).toEqual(["monthly", "premium-weekly"]);
+	});
+
 	it("applies cached global and scoped budgets to the right models", async () => {
 		const { id, registry } = await setup("native", [snapshot(0), snapshot(6, "pool")], { premium: ["pool"] });
 		expect(stream(registry, id, "standard")).toBe("native-result");
@@ -114,7 +168,7 @@ describe("quota attachments through the provider registry", () => {
 
 	it("uses cached membership when recording local spend", async () => {
 		const { id, registry, events, ctx } = await setup("native", [{ ...snapshot(0), quota: 100 }, snapshot(0, "pool")], { premium: ["pool"] });
-		events.get("message_end")?.({ message: { role: "assistant", provider: id, model: "premium", timestamp: Date.now(), usage: { cost: { total: 6 } } } }, ctx);
+		await events.get("message_end")?.({ message: { role: "assistant", provider: id, model: "premium", timestamp: Date.now(), usage: { cost: { total: 6 } } } }, ctx);
 		expect(() => stream(registry, id, "premium")).toThrow(/quota/i);
 		expect(stream(registry, id, "standard")).toBe("native-result");
 	});
@@ -134,18 +188,18 @@ describe("quota attachments through the provider registry", () => {
 
 	it("bypasses soft limits but not enforced hard limits", async () => {
 		const soft = await setup("native", [snapshot(6)]);
-		soft.commands.get("quota").handler("bypass on", soft.ctx);
+		await soft.commands.get("quota").handler("bypass on", soft.ctx);
 		const child = { getSessionId: () => `${soft.ctx.sessionManager.getSessionId()}-child` };
 		registerSessionTreeStore(child, getOrCreateSessionTreeStore(soft.ctx.sessionManager));
 		const childCtx = { ...soft.ctx, sessionManager: child };
-		soft.events.get("agent_start")?.({}, childCtx);
+		await soft.events.get("agent_start")?.({}, childCtx);
 		expect(stream(soft.registry, soft.id, "standard", child.getSessionId())).toBe("native-result");
 		const other = { getSessionId: () => `${soft.ctx.sessionManager.getSessionId()}-other` };
 		const otherCtx = { ...soft.ctx, sessionManager: other };
-		soft.events.get("session_start")?.({}, otherCtx);
+		await soft.events.get("session_start")?.({}, otherCtx);
 		expect(() => stream(soft.registry, soft.id, "standard", other.getSessionId())).toThrow(/quota/i);
-		soft.events.get("session_shutdown")?.({}, childCtx);
-		soft.events.get("session_shutdown")?.({}, otherCtx);
+		await soft.events.get("session_shutdown")?.({}, childCtx);
+		await soft.events.get("session_shutdown")?.({}, otherCtx);
 		const hard = await setup("native", [snapshot(10)]);
 		await hard.commands.get("quota").handler("bypass on", hard.ctx);
 		expect(() => stream(hard.registry, hard.id, "standard", hard.ctx.sessionManager.getSessionId())).toThrow(/quota/i);

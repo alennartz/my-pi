@@ -28,7 +28,7 @@ extension says so.
 | Autoflow autostart | `~/.pi/agent/autoflow.json` | `autoStart`, `command` |
 | Subagent model tiers | `~/.pi/agent/model-tiers.json` and `.pi/model-tiers.json` | `cheap`, `medium`, `smart`, `frontier` |
 | LLM Gateway provider | Environment and pi provider ID | `LLMGATEWAY_API_KEY`, provider ID `llmgateway` |
-| Quota attachments | `~/.pi/agent/quota-providers.json` | Provider IDs, usage-source modules, and quota policy fields |
+| Quota attachments | Package `pi.quotaProviders`, `~/.pi/agent/quota-providers.json` | Provider source registration, source settings, and quota policy fields |
 | Workspace personas | `<cwd>/AGENTS.md` | `kind`, `name`, `icon`, `description`, `tools`, `model`, `skills`, body |
 | Model prompt overlays | `AGENTS.<model>.md` files | `models` front matter and Markdown body |
 | Subagent definitions | `~/.pi/agent/agents`, `.pi/agents`, package `pi.agents` | `name`, `description`, `icon`, `invocation`, `tools`, `model`, `skills`, body |
@@ -135,7 +135,6 @@ They do not register providers or discover model catalogs. Create
 {
   "providers": {
     "llmgateway": {
-      "module": "~/src/my-pi/extensions/quota-providers/impls/devpass-quota.ts",
       "billingCycleAnchor": "2026-11-01T13:33:00.000Z",
       "bypassAllowed": true,
       "lookaheadHours": 6,
@@ -146,9 +145,14 @@ They do not register providers or discover model catalogs. Create
 }
 ```
 
-Use the path to your checkout for `devpass-quota.ts`. The top-level `providers`
-value must be an object. Each attachment requires `module`. A module path can
-start with `~/`. Other fields pass to the quota source unchanged.
+The top-level `providers` value must be an object. Each key is an existing pi
+provider ID. The matching quota source is discovered from installed pi packages.
+Other fields pass to that source unchanged. A provider block enables its
+attachment unless `enabled` is `false`. A missing config file enables none.
+
+If you used a `module` field, remove it. It no longer selects a source. The
+extension warns when it finds the old field. Register custom sources in a pi
+package as described below.
 
 Policy fields have these defaults:
 
@@ -158,9 +162,9 @@ Policy fields have these defaults:
 - `maxPollSeconds` defaults to `300`.
 - `enforceHardCap` defaults to `false`.
 
-Malformed JSON and malformed attachments are skipped with warnings. A missing
-file means no attachments. Set `PI_CODING_AGENT_DIR` to move this file and its
-cache. The extension stores state under
+Malformed JSON and malformed attachments are skipped with warnings. Set
+`PI_CODING_AGENT_DIR` to move the config file and its cache. The extension
+stores state under
 `<agentDir>/cache/quota-providers/<provider-id>/`.
 
 The footer and `/quota` show the active model's limit with the least dollar
@@ -198,7 +202,6 @@ Attach it to `openai` and set an API-dollar budget for every reported window:
 {
   "providers": {
     "openai": {
-      "module": "~/src/my-pi/extensions/quota-providers/impls/openai-quota.ts",
       "windowBudgets": {
         "604800": 100
       }
@@ -207,8 +210,7 @@ Attach it to `openai` and set an API-dollar budget for every reported window:
 }
 ```
 
-Replace the module path and budget with your values. Each `windowBudgets` key
-is a window length in seconds. For example, `604800` is one week and `18000`
+Set the budget to your value. Each `windowBudgets` key is a window length in seconds. For example, `604800` is one week and `18000`
 is five hours. The source fails if a reported window lacks a budget. Set
 `lookaheadHours` below the window length to enable its soft cap.
 
@@ -233,7 +235,36 @@ PI_CODING_AGENT_DIR="$HOME/.pi/agent/quota-credentials/openai-codex" pi auth log
 
 If your agent directory differs from `~/.pi/agent`, replace the path above.
 
-Quota sources are TypeScript modules. Follow the seam types in
+### Register a quota source
+
+A pi package registers sources by provider ID in its `package.json`:
+
+```json
+{
+  "pi": {
+    "extensions": ["./extensions"],
+    "quotaProviders": {
+      "my-provider": "./quota/my-source.ts"
+    }
+  }
+}
+```
+
+Install the package with pi, then add a `my-provider` block to
+`quota-providers.json`. Paths are relative to the package root and must stay
+inside it. The package must also expose at least one enabled pi extension,
+skill, prompt, or theme. Pi does not recognize `quotaProviders` as a native
+resource type. The quota extension finds packages through their other resources,
+as subagent discovery does for `pi.agents`. A package supplied only through
+`pi -e` is not included in this discovery.
+
+Project packages participate only when pi trusts the project. A project source
+replaces a user-package source for the same provider ID. Conflicting sources
+in the same scope are skipped with a warning. Discovery runs at session start
+and repeats when pi reloads the extension. The built-in package registers the
+`llmgateway` and `openai` sources.
+
+Quota sources are TypeScript or JavaScript modules. Follow the seam types in
 `extensions/quota-providers/lib/types.ts` when writing one outside this repo.
 
 ## Workspace personas

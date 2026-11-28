@@ -458,7 +458,6 @@ function makeAgentDir(root) {
 		JSON.stringify({
 			providers: {
 				llmgateway: {
-					module: path.join(REPO_ROOT, "extensions/quota-providers/impls/devpass-quota.ts"),
 					enabled: true,
 					billingCycleAnchor: "2026-11-01T13:33:00.000Z",
 					bypassAllowed: true,

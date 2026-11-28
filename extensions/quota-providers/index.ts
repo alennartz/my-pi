@@ -32,6 +32,7 @@ import {
 } from "./lib/provider-wrapper.js";
 import { applicableSnapshots, effectiveSpend, evaluateQuota, firstHitSnapshot, proratedLine } from "./lib/quota.js";
 import { modelLimitIdsFor, readUsageCache } from "./lib/usage-cache.js";
+import { discoverQuotaSources } from "./lib/source-discovery.js";
 import type { CachePaths } from "./lib/config.js";
 import type { QuotaPolicy, QuotaSource, UsageSnapshot } from "./lib/types.js";
 import {
@@ -257,34 +258,50 @@ export default async function quotaProvidersExtension(pi: ExtensionAPI): Promise
 	const { attachments, warnings } = loadQuotaAttachments(configPath);
 	for (const warning of warnings) {console.warn(warning);}
 
-	const records: RecordWithRunner[] = [];
-	for (const attachment of attachments) {
-		if (!attachment.enabled) {continue;}
-		try {
-			await loadQuotaSource(attachment.modulePath);
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			console.warn(
-				`quota-providers: skipping "${attachment.providerId}" — failed to load quota source: ${message}`,
-			);
-			continue;
-		}
-		const record: RecordWithRunner = Object.freeze({
-			id: attachment.providerId,
-			modulePath: attachment.modulePath,
-			configPath,
-			paths: cachePaths(agentDir, attachment.providerId),
-			policy: attachment.policy,
-			hasUsageSeam: true,
-			runnerPath,
-		});
-		records.push(record);
-	}
-	const providerRecords = Object.freeze(records);
-	const providerIdToRecord = new Map<string, RecordWithRunner>(
-		records.map((record) => [record.id, record]),
-	);
+	const providerRecords: RecordWithRunner[] = [];
+	const providerIdToRecord = new Map<string, RecordWithRunner>();
+	let initialization: Promise<void> | undefined;
 	const providerStates = providerStateStores();
+
+	async function initializeSources(ctx: ExtensionContext): Promise<void> {
+		if (initialization) {return initialization;}
+		initialization = (async () => {
+			if (!attachments.some((attachment) => attachment.enabled)) {return;}
+			const discovered = await discoverQuotaSources(ctx.cwd, agentDir, ctx.isProjectTrusted());
+			for (const warning of discovered.warnings) {console.warn(warning);}
+			for (const attachment of attachments) {
+				if (!attachment.enabled) {continue;}
+				const modulePath = discovered.sources.get(attachment.providerId);
+				if (!modulePath) {
+					console.warn(
+						`quota-providers: skipping "${attachment.providerId}" — no quota source discovered`,
+					);
+					continue;
+				}
+				try {
+					await loadQuotaSource(modulePath);
+				} catch (error) {
+					const message = error instanceof Error ? error.message : String(error);
+					console.warn(
+						`quota-providers: skipping "${attachment.providerId}" — failed to load quota source: ${message}`,
+					);
+					continue;
+				}
+				const record: RecordWithRunner = Object.freeze({
+					id: attachment.providerId,
+					modulePath,
+					configPath,
+					paths: cachePaths(agentDir, attachment.providerId),
+					policy: attachment.policy,
+					hasUsageSeam: true,
+					runnerPath,
+				});
+				providerRecords.push(record);
+				providerIdToRecord.set(record.id, record);
+			}
+		})();
+		return initialization;
+	}
 
 	let treeStore: SessionTreeStore | undefined;
 	let fallbackSessionId: string | undefined;
@@ -456,7 +473,8 @@ export default async function quotaProvidersExtension(pi: ExtensionAPI): Promise
 		}
 	}
 
-	pi.on("session_start", (_event, ctx) => {
+	pi.on("session_start", async (_event, ctx) => {
+		await initializeSources(ctx);
 		bindTreeStore(ctx, true);
 		restoreStaleProviders(ctx.modelRegistry);
 		attachProviders(ctx.modelRegistry);

@@ -20,7 +20,11 @@
     ],
     "agents": [
       "./agents"
-    ]
+    ],
+    "quotaProviders": {
+      "llmgateway": "./extensions/quota-providers/impls/devpass-quota.ts",
+      "openai": "./extensions/quota-providers/impls/openai-quota.ts"
+    }
   },
   "devDependencies": {
     "@cloudflare/oxlint-config": "^0.2.0",

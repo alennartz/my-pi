@@ -1,13 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expandHome, POLICY_DEFAULTS, POLICY_KEYS, resolveAgentDir } from "./config.js";
+import { POLICY_DEFAULTS, POLICY_KEYS, resolveAgentDir } from "./config.js";
 import type { QuotaPolicy } from "./types.js";
 import type { JsonValue } from "@earendil-works/pi-ai";
 
 /** A quota attachment keyed by an already-registered pi provider ID. */
 export interface QuotaAttachment {
 	providerId: string;
-	modulePath: string;
 	enabled: boolean;
 	policy: QuotaPolicy;
 	settings: Record<string, JsonValue>;
@@ -19,10 +18,7 @@ export interface ParsedQuotaAttachments {
 }
 
 /** Parse quota-providers.json into provider attachments. */
-export function parseQuotaAttachments(
-	raw: string,
-	expandHomePath: (path: string) => string,
-): ParsedQuotaAttachments {
+export function parseQuotaAttachments(raw: string): ParsedQuotaAttachments {
 	const warnings: string[] = [];
 
 	let parsed: unknown;
@@ -56,11 +52,10 @@ export function parseQuotaAttachments(
 		}
 
 		const entry = block as Record<string, JsonValue>;
-		if (typeof entry.module !== "string" || entry.module === "") {
+		if ("module" in entry) {
 			warnings.push(
-				`quota-providers: provider "${providerId}" has missing or non-string "module" — skipping`,
+				`quota-providers: provider "${providerId}" has an obsolete "module" field; register its source in a pi package`,
 			);
-			continue;
 		}
 
 		const policy: QuotaPolicy = {
@@ -89,7 +84,6 @@ export function parseQuotaAttachments(
 
 		attachments.push({
 			providerId,
-			modulePath: expandHomePath(entry.module),
 			enabled: entry.enabled !== false,
 			policy,
 			settings,
@@ -104,5 +98,5 @@ export function loadQuotaAttachments(path?: string): ParsedQuotaAttachments {
 	const configPath = path ?? join(resolveAgentDir(), "quota-providers.json");
 	if (!existsSync(configPath)) {return { attachments: [], warnings: [] };}
 
-	return parseQuotaAttachments(readFileSync(configPath, "utf8"), expandHome);
+	return parseQuotaAttachments(readFileSync(configPath, "utf8"));
 }

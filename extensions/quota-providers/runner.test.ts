@@ -25,7 +25,6 @@ function writeConfig(configPath: string, settings: ProviderSettings): void {
 	writeFileSync(configPath, JSON.stringify({
 		providers: {
 			fake: {
-				module: SOURCE_PATH,
 				enabled: true,
 				...settings,
 			},

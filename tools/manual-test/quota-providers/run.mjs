@@ -245,22 +245,28 @@ function makeAgent(root, name, options = {}) {
 	const model = options.defaultModel || "standard";
 	fs.mkdirSync(agentDir, { recursive: true });
 	fs.mkdirSync(workDir, { recursive: true });
-	const fakeExtension = path.join(agentDir, "manual-provider.mjs");
-	const source = path.join(agentDir, "quota-source.mjs");
-	fs.writeFileSync(fakeExtension, fakeProviderExtension());
-	fs.writeFileSync(source, quotaSourceModule());
+	const packageDir = path.join(agentDir, "manual-provider");
+	fs.mkdirSync(packageDir, { recursive: true });
+	fs.writeFileSync(path.join(packageDir, "provider.js"), fakeProviderExtension());
+	fs.writeFileSync(path.join(packageDir, "quota-source.js"), quotaSourceModule());
+	writeJson(path.join(packageDir, "package.json"), {
+		name: "manual-quota-provider",
+		type: "module",
+		pi: {
+			extensions: ["./provider.js"],
+			quotaProviders: { attached: "./quota-source.js" },
+		},
+	});
 	writeJson(path.join(agentDir, "settings.json"), {
 		defaultProvider: provider,
 		defaultModel: model,
 		defaultThinkingLevel: "off",
-		packages: [REPO_ROOT],
-		extensions: [fakeExtension],
+		packages: [REPO_ROOT, packageDir],
 		defaultProjectTrust: "always",
 	});
 	writeJson(path.join(agentDir, "quota-providers.json"), {
 		providers: {
 			attached: {
-				module: source,
 				enabled: true,
 				bypassAllowed: options.bypassAllowed !== false,
 				enforceHardCap: options.enforceHardCap === true,
@@ -429,7 +435,7 @@ function checkRunner(root) {
 	const ledger = path.join(dir, "ledger.jsonl");
 	const now = Date.now();
 	fs.writeFileSync(source, `export default { getUsage: async () => ({ snapshots: [{ limitId: "monthly", label: "Monthly", spend: 3, quota: 10, windowStart: ${now - 1000}, windowEnd: ${now + 86_400_000}, asOf: ${now} }], modelLimitIds: { premium: ["premium-weekly"] } }) };\n`);
-	writeJson(config, { providers: { attached: { module: source, billingCycleAnchor: "2026-01-01T00:00:00.000Z", lookaheadHours: 0 } } });
+	writeJson(config, { providers: { attached: { billingCycleAnchor: "2026-01-01T00:00:00.000Z", lookaheadHours: 0 } } });
 	fs.writeFileSync(ledger, [
 		JSON.stringify({ timestamp: now - 1, cost: 7, quotaLimitIds: ["monthly"] }),
 		JSON.stringify({ timestamp: now + 100_000, cost: 1, quotaLimitIds: ["monthly"] }),

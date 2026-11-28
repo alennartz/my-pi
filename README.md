@@ -117,7 +117,7 @@ The pipeline phase skills are hidden from the model. Only autoflow drives them.
 - **web-tools** — `web_search` (Brave; requires `BRAVE_API_KEY`) and `web_fetch`
 - **[ssh-tools](./docs/extensions.md#ssh-tools)**: persistent remote Bash and file tools alongside Pi's local tools
 - **llm-gateway** — registers the `llmgateway` pi provider, refreshes its model catalog, and uses `LLMGATEWAY_API_KEY` for authentication
-- **quota-providers** — attaches quota sources to existing pi providers, with a `/quota` command and status footer. The built-in DevPass source is `extensions/quota-providers/impls/devpass-quota.ts`. Config at `~/.pi/agent/quota-providers.json`.
+- **quota-providers** — discovers quota sources from pi packages and attaches them to existing providers. Configure policy and source settings in `~/.pi/agent/quota-providers.json`. Includes `/quota` and a status footer.
 - **worktree** — `/worktree` command for git worktree-based branch sessions
 - **autoflow-autostart** — opt-in autoflow invocation on the first message of a new session (see above)
 - **session-name** — `set_session_name` tool so the model can name the current session

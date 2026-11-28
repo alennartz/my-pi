@@ -162,15 +162,13 @@ function makeAgentDir(root, name, { global, project, trust = "always" }) {
 	);
 	if (global) {fs.writeFileSync(path.join(agentDir, "model-tiers.json"), JSON.stringify(global));}
 	if (process.env.LLMGATEWAY_API_KEY) {
-		// DevPass quota support (used with the llmgateway provider): register
-		// the quota source from this repo with the spend-backpressure lookahead
-		// relaxed so the account's real spend pace cannot block these checks.
+		// Relax DevPass spend-backpressure lookahead so the account's real
+		// spend pace cannot block these checks.
 		fs.writeFileSync(
 			path.join(agentDir, "quota-providers.json"),
 			JSON.stringify({
 				providers: {
 					llmgateway: {
-						module: path.join(REPO_ROOT, "extensions/quota-providers/impls/devpass-quota.ts"),
 						enabled: true,
 						billingCycleAnchor: "2026-11-01T13:33:00.000Z",
 						bypassAllowed: true,

@@ -226,19 +226,21 @@ LLM Gateway authentication
 
 ### Quota Providers
 
-Quota-only extension. Configuration names existing pi provider IDs and loads a
-quota-source module for each attachment through jiti. The core polls usage,
+Quota-only extension. Pi packages register quota-source modules by provider ID
+in `pi.quotaProviders`. Configuration opts existing providers in and supplies
+policy and source settings. The extension discovers package registrations at
+session start and loads selected modules through jiti. The core polls usage,
 stores snapshots and model-limit membership, tracks local ledger spend, and
 applies quota decisions at the provider stream boundary. It does not discover
 models, manage provider tokens, register providers, or rewrite retry errors.
 
-**Responsibilities:** attachment parsing and policy defaults, usage polling and
-atomic cache writes, ledger pruning and spend tracking, soft-cap and opt-in
-hard-cap enforcement, tree-scoped bypass, `/quota` command, and footer/status
-indicator
+**Responsibilities:** trusted package source discovery, attachment parsing and
+policy defaults, usage polling and atomic cache writes, ledger pruning and spend
+tracking, soft-cap and opt-in hard-cap enforcement, tree-scoped bypass, `/quota`
+command, and footer/status indicator
 
-**Dependencies:** Subagents' tree-scoped key/value store, jiti for quota-source
-loading, and pi's complete-provider registration seam
+**Dependencies:** Pi package metadata and complete-provider registration,
+Subagents' tree-scoped key/value store, and jiti for quota-source loading
 
 **Files:**
 - `extensions/quota-providers/**`

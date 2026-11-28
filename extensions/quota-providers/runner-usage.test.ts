@@ -30,7 +30,7 @@ describe("quota runner usage source contract", () => {
 		writeFileSync(ledger, `${JSON.stringify({ timestamp: 8000, cost: 1 })}\n${JSON.stringify({ timestamp: 9500, cost: 2 })}\n`, "utf8");
 		writeFileSync(config, JSON.stringify({
 			providers: {
-				llmgateway: { module: SOURCE_PATH, enabled: true },
+				llmgateway: { enabled: true },
 			},
 		}), "utf8");
 
@@ -53,6 +53,44 @@ describe("quota runner usage source contract", () => {
 			expect(readFileSync(ledger, "utf8").trim().split("\n").map((line) => JSON.parse(line))).toEqual([
 				{ timestamp: 9500, cost: 2 },
 			]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("passes source settings but not policy or the ignored legacy module", () => {
+		const root = mkdtempSync(join(tmpdir(), "quota-runner-settings-"));
+		const config = join(root, "quota-providers.json");
+		const cache = join(root, "usage.json");
+		const ledger = join(root, "ledger.jsonl");
+		const source = join(root, "source.js");
+		writeFileSync(source, `export default {
+			async getUsage({ settings }) {
+			const keys = Object.keys(settings);
+			if (keys.length !== 1 || keys[0] !== "budget") throw new Error("unexpected source settings");
+			return {
+				snapshots: [{ spend: settings.budget.amount, quota: 100, windowStart: 0, windowEnd: 4102444800000, asOf: 0 }],
+				modelLimitIds: {},
+			};
+			},
+		};\n`);
+		writeFileSync(config, JSON.stringify({ providers: { test: {
+			module: "/missing/legacy-source.ts",
+			enabled: true,
+			bypassAllowed: false,
+			lookaheadHours: 12,
+			maxPollSeconds: 60,
+			enforceHardCap: true,
+			budget: { amount: 42 },
+		} } }));
+
+		try {
+			const result = runRunner([
+				"usage", "--module", source, "--impl", "test", "--config", config,
+				"--cache", cache, "--ledger", ledger,
+			]);
+			expect(result.status, result.stderr).toBe(0);
+			expect(JSON.parse(readFileSync(cache, "utf8")).snapshots[0].spend).toBe(42);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

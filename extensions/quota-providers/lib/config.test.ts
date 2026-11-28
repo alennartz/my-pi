@@ -3,17 +3,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadQuotaAttachments, parseQuotaAttachments } from "./attachments.js";
-import { cachePaths, POLICY_KEYS } from "./config.js";
+import { cachePaths } from "./config.js";
 import type { JsonValue } from "@earendil-works/pi-ai";
-
-// Helpers
-
-function noExpand(pathValue: string): string {
-	return pathValue;
-}
-
-const expandHome = (pathValue: string): string =>
-	pathValue.startsWith("~/") ? path.join("/home/user", pathValue.slice(2)) : pathValue;
 
 function makeRaw(providers: Record<string, JsonValue>): string {
 	return JSON.stringify({ providers });
@@ -23,14 +14,13 @@ function makeRaw(providers: Record<string, JsonValue>): string {
 
 describe("parseQuotaAttachments", () => {
 	it("applies policy defaults when optional fields are absent", () => {
-		const raw = makeRaw({ myProvider: { module: "/path/to/source.ts" } });
-		const { attachments, warnings } = parseQuotaAttachments(raw, noExpand);
+		const raw = makeRaw({ myProvider: {} });
+		const { attachments, warnings } = parseQuotaAttachments(raw);
 
 		expect(warnings).toHaveLength(0);
 		expect(attachments).toHaveLength(1);
 		const [attachment] = attachments;
 		expect(attachment.providerId).toBe("myProvider");
-		expect(attachment.modulePath).toBe("/path/to/source.ts");
 		expect(attachment.enabled).toBe(true);
 		expect(attachment.policy).toEqual({
 			bypassAllowed: true,
@@ -43,14 +33,13 @@ describe("parseQuotaAttachments", () => {
 	it("passes through explicit policy settings", () => {
 		const raw = makeRaw({
 			myProvider: {
-				module: "/source.ts",
 				bypassAllowed: false,
 				lookaheadHours: 12,
 				maxPollSeconds: 60,
 				enforceHardCap: true,
 			},
 		});
-		const { attachments } = parseQuotaAttachments(raw, noExpand);
+		const { attachments } = parseQuotaAttachments(raw);
 		expect(attachments[0].policy).toEqual({
 			bypassAllowed: false,
 			lookaheadHours: 12,
@@ -59,10 +48,10 @@ describe("parseQuotaAttachments", () => {
 		});
 	});
 
-	it("excludes POLICY_KEYS from settings passthrough", () => {
+	it("excludes policy fields and the legacy module from source settings", () => {
 		const raw = makeRaw({
 			myProvider: {
-				module: "/source.ts",
+				module: "/legacy/source.ts",
 				bypassAllowed: false,
 				lookaheadHours: 12,
 				maxPollSeconds: 60,
@@ -72,63 +61,46 @@ describe("parseQuotaAttachments", () => {
 				resourceGroup: "my-rg",
 			},
 		});
-		const { attachments } = parseQuotaAttachments(raw, noExpand);
+		const { attachments, warnings } = parseQuotaAttachments(raw);
 		const { settings } = attachments[0];
-
-		for (const key of POLICY_KEYS) {expect(settings).not.toHaveProperty(key);}
-		expect(settings.endpoint).toBe("https://example.com");
-		expect(settings.resourceGroup).toBe("my-rg");
-	});
-
-	it("expands ~ in source module paths via the expandHome callback", () => {
-		const raw = makeRaw({ myProvider: { module: "~/providers/source.ts" } });
-		const { attachments } = parseQuotaAttachments(raw, expandHome);
-		expect(attachments[0].modulePath).toBe("/home/user/providers/source.ts");
-	});
-
-	it("drops a malformed entry (non-string module) with a warning", () => {
-		const raw = makeRaw({
-			badProvider: { module: 42 },
-			goodProvider: { module: "/source.ts" },
-		});
-		const { attachments, warnings } = parseQuotaAttachments(raw, noExpand);
-		expect(attachments).toHaveLength(1);
-		expect(attachments[0].providerId).toBe("goodProvider");
 		expect(warnings).toHaveLength(1);
-		expect(warnings[0]).toMatch(/badProvider/);
+		expect(warnings[0]).toMatch(/myProvider.*module/i);
+
+		expect(settings).toEqual({ endpoint: "https://example.com", resourceGroup: "my-rg" });
 	});
 
-	it("drops a malformed entry (missing module) with a warning", () => {
+	it("accepts source settings without a module", () => {
 		const raw = makeRaw({ noModule: { endpoint: "https://x.com" } });
-		const { attachments, warnings } = parseQuotaAttachments(raw, noExpand);
-		expect(attachments).toHaveLength(0);
-		expect(warnings).toHaveLength(1);
-		expect(warnings[0]).toMatch(/noModule/);
+		const { attachments, warnings } = parseQuotaAttachments(raw);
+		expect(warnings).toHaveLength(0);
+		expect(attachments).toHaveLength(1);
+		expect(attachments[0].settings).toEqual({ endpoint: "https://x.com" });
 	});
 
 	it("drops an entry whose block is not an object with a warning", () => {
-		const raw = makeRaw({ badBlock: "not-an-object" });
-		const { attachments, warnings } = parseQuotaAttachments(raw, noExpand);
-		expect(attachments).toHaveLength(0);
-		expect(warnings).toHaveLength(1);
+		const raw = makeRaw({ badBlock: "not-an-object", nullBlock: null, arrayBlock: [], valid: {} });
+		const { attachments, warnings } = parseQuotaAttachments(raw);
+		expect(attachments).toHaveLength(1);
+		expect(attachments[0].providerId).toBe("valid");
+		expect(warnings).toHaveLength(3);
 	});
 
 	it("returns warning and empty attachments on unparseable JSON", () => {
-		const { attachments, warnings } = parseQuotaAttachments("{bad json{{", noExpand);
+		const { attachments, warnings } = parseQuotaAttachments("{bad json{{");
 		expect(attachments).toHaveLength(0);
 		expect(warnings).toHaveLength(1);
 		expect(warnings[0]).toMatch(/parse/i);
 	});
 
 	it("returns warning when providers field is missing or not an object", () => {
-		const { attachments, warnings } = parseQuotaAttachments(JSON.stringify({ foo: 1 }), noExpand);
+		const { attachments, warnings } = parseQuotaAttachments(JSON.stringify({ foo: 1 }));
 		expect(attachments).toHaveLength(0);
 		expect(warnings).toHaveLength(1);
 	});
 
 	it("preserves disabled attachments", () => {
-		const raw = makeRaw({ myProvider: { module: "/source.ts", enabled: false } });
-		const { attachments } = parseQuotaAttachments(raw, noExpand);
+		const raw = makeRaw({ myProvider: { enabled: false } });
+		const { attachments } = parseQuotaAttachments(raw);
 		expect(attachments).toHaveLength(1);
 		expect(attachments[0].enabled).toBe(false);
 	});
@@ -161,7 +133,7 @@ describe("loadQuotaAttachments", () => {
 			configPath,
 			JSON.stringify({
 				providers: {
-					testProvider: { module: "/tmp/source.ts", endpoint: "https://x.com" },
+					testProvider: { endpoint: "https://x.com" },
 				},
 			}),
 		);

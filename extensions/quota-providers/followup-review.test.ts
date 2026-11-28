@@ -6,9 +6,8 @@ import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import quotaExtension from "./index.js";
 import { wrapProviderWithQuota } from "./lib/provider-wrapper.js";
-type Handler = (...args: any[]) => void;
-
-const source = join(import.meta.dirname, "test/fake-quota-source.ts");
+import { registerFakeQuotaPackage } from "./test/package-fixture.js";
+type Handler = (...args: any[]) => void | Promise<void>;
 const dirs: string[] = [];
 const cleanups: (() => Promise<void>)[] = [];
 const day = 86_400_000;
@@ -68,9 +67,10 @@ function makePi(registry: ModelRegistry) {
 }
 
 function configureQuota(dir: string, providerId: string) {
+	registerFakeQuotaPackage(dir, [providerId]);
 	writeFileSync(join(dir, "quota-providers.json"), JSON.stringify({
 		providers: {
-			[providerId]: { module: source, maxPollSeconds: 3600, enforceHardCap: true },
+			[providerId]: { maxPollSeconds: 3600, enforceHardCap: true },
 		},
 	}));
 	const cacheDir = join(dir, "cache", "quota-providers", providerId);
@@ -108,14 +108,16 @@ async function createDynamicAttachment(
 	await quotaExtension(pi as any);
 	const manager = { getSessionId: () => `${providerId}-session` };
 	const ctx = {
+		cwd: dir,
+		isProjectTrusted: () => true,
 		modelRegistry: registry,
 		sessionManager: manager,
 		hasUI: false,
 		ui: { notify: vi.fn(), setStatus: vi.fn() },
 		model: model("initial", providerId),
 	};
-	events.get("session_start")?.({}, ctx);
-	cleanups.push(async () => { events.get("session_shutdown")?.({}, ctx); });
+	await events.get("session_start")?.({}, ctx);
+	cleanups.push(async () => { await events.get("session_shutdown")?.({}, ctx); });
 	return { dir, registry, events, ctx };
 }
 
@@ -137,19 +139,21 @@ async function createNativeAttachment(providerId: string, marker: string) {
 	await quotaExtension(pi as any);
 	const manager = { getSessionId: () => `${marker}-session` };
 	const ctx = {
+		cwd: dir,
+		isProjectTrusted: () => true,
 		modelRegistry: registry,
 		sessionManager: manager,
 		hasUI: false,
 		ui: { notify: vi.fn(), setStatus: vi.fn() },
 		model: model("standard", providerId),
 	};
-	events.get("session_start")?.({}, ctx);
-	cleanups.push(async () => { events.get("session_shutdown")?.({}, ctx); });
+	await events.get("session_start")?.({}, ctx);
+	cleanups.push(async () => { await events.get("session_shutdown")?.({}, ctx); });
 	return { dir, registry, native, events, ctx };
 }
 
 async function cleanFirstSession(events: Map<string, Handler>, ctx: any): Promise<void> {
-	events.get("session_shutdown")?.({}, ctx);
+	await events.get("session_shutdown")?.({}, ctx);
 }
 
 afterEach(async () => {
@@ -187,13 +191,15 @@ describe("quota provider review follow-up", () => {
 		await quotaExtension(pi as any);
 		const manager = { getSessionId: () => "refresh-session" };
 		const ctx = {
+			cwd: dir,
+			isProjectTrusted: () => true,
 			modelRegistry: registry,
 			sessionManager: manager,
 			hasUI: false,
 			ui: { notify: vi.fn(), setStatus: vi.fn() },
 			model: model("first", providerId),
 		};
-		events.get("session_start")?.({}, ctx);
+		await events.get("session_start")?.({}, ctx);
 		cleanups.push(() => cleanFirstSession(events, ctx));
 		await new Promise((resolve) => {
 			setTimeout(resolve, 25);
@@ -279,8 +285,8 @@ describe("quota provider review follow-up", () => {
 		const first = await createNativeAttachment("shared-provider", "first");
 		const second = await createNativeAttachment("shared-provider", "second");
 
-		first.events.get("agent_start")?.({}, first.ctx);
-		second.events.get("agent_start")?.({}, second.ctx);
+		await first.events.get("agent_start")?.({}, first.ctx);
+		await second.events.get("agent_start")?.({}, second.ctx);
 
 		expect((first.registry.getProvider("shared-provider") as any).marker).toBe("first");
 		expect((second.registry.getProvider("shared-provider") as any).marker).toBe("second");
@@ -295,16 +301,16 @@ describe("quota provider review follow-up", () => {
 			{ sessionId: second.ctx.sessionManager.getSessionId() } as any,
 		)).toThrow(/quota/i);
 
-		first.events.get("session_shutdown")?.({}, first.ctx);
+		await first.events.get("session_shutdown")?.({}, first.ctx);
 		expect((second.registry.getProvider("shared-provider") as any).marker).toBe("second");
-		second.events.get("session_shutdown")?.({}, second.ctx);
+		await second.events.get("session_shutdown")?.({}, second.ctx);
 	});
 
 	it("rebuilds the attachment around an external provider replacement", async () => {
 		const attachment = await createNativeAttachment("replaceable-provider", "original");
 		const replacement = nativeProvider("replaceable-provider", "replacement");
 		attachment.registry.registerProvider(replacement);
-		attachment.events.get("agent_start")?.({}, attachment.ctx);
+		await attachment.events.get("agent_start")?.({}, attachment.ctx);
 
 		expect((attachment.registry.getProvider("replaceable-provider") as any).marker).toBe("replacement");
 		expect(() => attachment.registry.getProvider("replaceable-provider")!.streamSimple(
