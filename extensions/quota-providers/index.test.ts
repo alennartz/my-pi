@@ -58,13 +58,29 @@ function hasColor(text: string, ansiColor: number): boolean {
 }
 
 function rawBar(line: string): string {
-	const match = line.match(/\[([^\]]+)\]/);
+	const match = line.match(/\[(?![0-9;]*m)([^\]]+)\]/);
 	expect(match).not.toBeNull();
 	return match![1];
 }
 
 function bar(line: string): string {
 	return stripVTControlCharacters(rawBar(line));
+}
+
+function frameColors(line: string): string[] {
+	const colors: string[] = [];
+	let foreground = "default";
+	for (let i = 0; i < line.length; i++) {
+		if (line[i] === "\u001b" && line[i + 1] === "[") {
+			const end = line.indexOf("m", i + 2);
+			if (end < 0) {throw new Error("Malformed ANSI color sequence");}
+			const code = line.slice(i + 2, end);
+			if (code === "0" || code === "39") {foreground = "default";}
+			else if (/^(?:3[0-7]|9[0-7])$/.test(code) || code.startsWith("38;")) {foreground = code;}
+			i = end;
+		} else if (line[i] === "[" || line[i] === "]") {colors.push(foreground);}
+	}
+	return colors;
 }
 
 beforeEach(() => {
@@ -95,7 +111,9 @@ describe("refreshStatusline", () => {
 		const line = status([snapshot(spend)])!;
 		const colored = spend === 0 ? line.slice(line.indexOf("]") + 1) : rawBar(line);
 		expect(hasColor(colored, ansiColor)).toBe(true);
-		expect(stripVTControlCharacters(line)).toContain(`$${Number.isInteger(spend) ? spend : spend.toFixed(2)}/$100`);
+		const visible = stripVTControlCharacters(line);
+		expect(visible.startsWith("[")).toBe(true);
+		expect(visible.endsWith(`$${Number.isInteger(spend) ? spend : spend.toFixed(2)}/$100`)).toBe(true);
 	});
 
 	it.each([[25, 3], [60, 1]] as const)("adjusts the warning bands when pace moves to 20%%", (spend, ansiColor) => {
@@ -116,6 +134,15 @@ describe("refreshStatusline", () => {
 			const filled = cells[0];
 			expect(filled).not.toBe(cells.at(-1));
 			expect(Math.abs(cells.split(filled).length - 1 - usage * width)).toBeLessThanOrEqual(1);
+		}
+	});
+
+	it("uses the same color for both brackets, including within styled text", () => {
+		const line = status([snapshot(30)])!;
+		for (const display of [line, `\u001b[31m${line}`]) {
+			const colors = frameColors(display);
+			expect(colors).toHaveLength(2);
+			expect(colors[0]).toBe(colors[1]);
 		}
 	});
 
@@ -145,12 +172,14 @@ describe("refreshStatusline", () => {
 		expect(stripVTControlCharacters(status(snapshots, options)!)).toContain("$34/$100");
 	});
 
-	it("retains the reset and cap or bypass indicators", () => {
+	it("retains cap and bypass indicators after the bar", () => {
 		const bypassed = stripVTControlCharacters(status([snapshot(60)], { bypass: true })!);
 		const hard = stripVTControlCharacters(status([snapshot(120)], { bypass: true })!);
-		expect(bypassed).toMatch(/→\w{3} \d+/);
+		for (const line of [bypassed, hard]) {expect(line.startsWith("[")).toBe(true);}
 		expect(bypassed).toContain("bypassed");
+		expect(bypassed.endsWith("$60/$100")).toBe(true);
 		expect(hard).toContain("HARD CAP");
+		expect(hard.endsWith("$120/$100")).toBe(true);
 	});
 
 	it("reports an unavailable pace instead of drawing a misleading bar", () => {

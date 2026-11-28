@@ -96,27 +96,14 @@ function formatDollars(amount: number): string {
 	return `$${amount % 1 === 0 ? amount.toFixed(0) : amount.toFixed(2)}`;
 }
 
-function formatShortDate(ms: number): string {
-	return new Date(ms).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
-
-/** Days ahead of/behind budget: one decimal below 10d, whole beyond. */
-function formatDaysAhead(days: number): string {
-	const magnitude = Math.abs(days);
-	const text = magnitude < 10
-		? magnitude.toFixed(1).replace(/\.0$/, "")
-		: String(Math.round(magnitude));
-	return `${days < 0 ? "-" : "+"}${text}d`;
-}
-
 function ansiForeground(code: number, text: string): string {
 	return text ? `\u001b[${code}m${text}\u001b[39m` : "";
 }
 
-function formatQuotaProgress(snapshot: UsageSnapshot, spend: number, now: number): string {
+function formatQuotaProgress(snapshot: UsageSnapshot, spend: number, now: number, status: string): string {
 	const amounts = `${formatDollars(spend)}/${formatDollars(snapshot.quota)}`;
 	if (snapshot.quota <= 0 || snapshot.windowEnd <= snapshot.windowStart || !Number.isFinite(spend)) {
-		return `pace unavailable ${amounts}`;
+		return `pace unavailable${status} ${amounts}`;
 	}
 
 	const width = 20;
@@ -130,7 +117,7 @@ function formatQuotaProgress(snapshot: UsageSnapshot, spend: number, now: number
 		return ansiForeground(color, "━".repeat(full)) + ansiForeground(90, "─".repeat(end - start - full));
 	};
 	const bar = `${segment(0, marker)}│${segment(marker, width)}`;
-	return `[${bar}] ${ansiForeground(color, formatDollars(spend))}/${formatDollars(snapshot.quota)}`;
+	return `${ansiForeground(90, "[")}${bar}${ansiForeground(90, "]")}${status} ${ansiForeground(color, formatDollars(spend))}/${formatDollars(snapshot.quota)}`;
 }
 
 /** Build the compact footer line for the active model. */
@@ -152,15 +139,13 @@ function buildFooterLine(
 
 	const verdict = evaluateQuota(snapshot, ledger, record.policy, now);
 	const spend = effectiveSpend(snapshot, ledger);
-	const delta = formatDaysAhead(verdict.daysAhead);
-	const resetDate = formatShortDate(verdict.resetAt);
 
-	let suffix = "";
-	if (verdict.state === "hard-exceeded") {suffix = " · HARD CAP";}
-	else if (bypassActive) {suffix = " · bypassed";}
-	else if (verdict.state === "soft-exceeded") {suffix = " · soft cap";}
+	let status = "";
+	if (verdict.state === "hard-exceeded") {status = " · HARD CAP";}
+	else if (bypassActive) {status = " · bypassed";}
+	else if (verdict.state === "soft-exceeded") {status = " · soft cap";}
 
-	return `quota: ${delta}→${resetDate}${suffix} ${formatQuotaProgress(snapshot, spend, now)}`;
+	return formatQuotaProgress(snapshot, spend, now, status);
 }
 
 /** Push (or clear) the quota statusline. */

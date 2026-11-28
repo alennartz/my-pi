@@ -13,6 +13,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 
 const HERE = import.meta.dirname;
 const REPO_ROOT = path.resolve(HERE, "..", "..", "..");
@@ -387,9 +388,11 @@ async function checkBypassAndQuotaCommand(root) {
 	const session = rpcSession({ cwd: fixture.workDir, agentDir: fixture.agentDir, transportFile: fixture.transportFile });
 	try {
 		await session.ready();
+		const beforeQuota = session.events.length;
 		await session.command("/quota");
-		const statusEvent = session.events.find(
-			(event) => event.type === "extension_ui_request" && event.method === "notify" && /quota/i.test(event.message || ""),
+		const statusEvent = session.events.slice(beforeQuota).find(
+			(event) => event.type === "extension_ui_request" && event.method === "notify" &&
+				stripVTControlCharacters(event.message || "").includes("$6/$10"),
 		);
 		await session.command("/quota bypass on");
 		const bypassEvent = session.events.find(
