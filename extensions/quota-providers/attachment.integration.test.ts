@@ -33,7 +33,7 @@ function nativeProvider(id: string) {
 	} as any;
 }
 
-async function setup(origin: "builtin" | "models.json" | "legacy" | "native", snapshots: any[], mapping: Record<string, string[]> = {}, hard = true, extraPolicy: Record<string, unknown> | null = {}, projectTrust?: boolean) {
+async function setup(origin: "builtin" | "models.json" | "legacy" | "native", snapshots: any[], mapping: Record<string, string[]> = {}, hard = true, extraPolicy: Record<string, unknown> | null = {}, projectTrust?: boolean, options?: { hostImport?: "ts" | "mjs" }) {
 	const dir = tempDir();
 	vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("unexpected network request"); }));
 	const id = origin === "builtin" ? "openai" : `test-${origin.replace(".", "-")}`;
@@ -53,6 +53,28 @@ async function setup(origin: "builtin" | "models.json" | "legacy" | "native", sn
 	const before = original.getModels().map((m) => m.id);
 	expect(before.length).toBeGreaterThan(0);
 	registerFakeQuotaPackage(dir, [id]);
+	if (options?.hostImport) {
+		const packageDir = join(dir, "quota-source-package");
+		const sourceName = `source.${options.hostImport}`;
+		const customPath = join(packageDir, "custom.mjs");
+		writeFileSync(customPath, "export const available = true;\n");
+		vi.stubEnv("JITI_ALIAS", JSON.stringify({ "quota-custom": customPath }));
+		writeFileSync(join(packageDir, sourceName), `import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { InMemoryModelsStore, Type as LegacyType } from "@earendil-works/pi-ai";
+import { Agent } from "@earendil-works/pi-agent-core";
+import { Text } from "@earendil-works/pi-tui";
+import { Type } from "typebox";
+import { available } from "quota-custom";
+if (!getAgentDir() || !InMemoryModelsStore || !LegacyType || !Agent || !Text || !Type || !available) throw new Error("Pi runtime unavailable");
+export default { async getUsage() { return {
+  snapshots: [{ limitId: "monthly", spend: 12, quota: 100, windowStart: Date.now() - 86400000, windowEnd: Date.now() + 86400000, asOf: Date.now() }],
+  modelLimitIds: {},
+}; } };`);
+		const manifestPath = join(packageDir, "package.json");
+		const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+		manifest.pi.quotaProviders[id] = `./${sourceName}`;
+		writeFileSync(manifestPath, JSON.stringify(manifest));
+	}
 	if (projectTrust !== undefined) {
 		mkdirSync(join(dir, ".pi"));
 		writeFileSync(join(dir, ".pi", "settings.json"), readFileSync(join(dir, "settings.json")));
@@ -155,6 +177,22 @@ describe("quota attachments through the provider registry", () => {
 		const usage = JSON.parse(readFileSync(usagePath, "utf8"));
 		expect(usage.snapshots[0]).toMatchObject({ limitId: "monthly", spend: 12, quota: 100 });
 		expect(usage.modelLimitIds["premium-model"]).toEqual(["monthly", "premium-weekly"]);
+	});
+
+	it.each(["ts", "mjs"] as const)("attaches and polls an installed %s source that imports the Pi runtime", async (format) => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { id, registry, events, ctx, cacheDir, commands } = await setup("native", [snapshot(10)], {}, true, {}, undefined, { hostImport: format });
+		ctx.hasUI = true;
+		await commands.get("quota").handler("", ctx);
+		expect(stripVTControlCharacters(ctx.ui.notify.mock.lastCall?.[0])).toContain("$10/$10");
+		expect(() => stream(registry, id)).toThrow(/quota/i);
+
+		const usagePath = join(cacheDir, "usage.json");
+		rmSync(usagePath);
+		await events.get("model_select")?.({ model: ctx.model }, ctx);
+		await vi.waitFor(() => expect(existsSync(usagePath)).toBe(true), { timeout: 10_000 });
+		const usage = JSON.parse(readFileSync(usagePath, "utf8"));
+		expect(usage.snapshots[0]).toMatchObject({ limitId: "monthly", spend: 12, quota: 100 });
 	});
 
 	it("applies cached global and scoped budgets to the right models", async () => {

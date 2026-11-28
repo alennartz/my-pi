@@ -39,6 +39,7 @@ function parseArgs(argv) {
 	for (let index = 0; index < argv.length; index += 1) {
 		const arg = argv[index];
 		if (arg === "--module") {flags.module = argv[++index];}
+		else if (arg === "--host-aliases") {flags.hostAliases = argv[++index];}
 		else if (arg === "--impl") {flags.impl = argv[++index];}
 		else if (arg === "--config") {flags.config = argv[++index];}
 		else if (arg === "--cache") {flags.cache = argv[++index];}
@@ -161,9 +162,11 @@ function acquireLockSync(path) {
 	return { acquired: false, release: () => {} };
 }
 
-async function loadQuotaSource(modulePath) {
+async function loadQuotaSource(modulePath, aliases) {
 	const { createJiti } = await import("jiti");
-	const jiti = createJiti(import.meta.url, { interopDefault: true });
+	const options = { interopDefault: true };
+	if (aliases) {options.alias = aliases;}
+	const jiti = createJiti(import.meta.url, options);
 	const loaded = await jiti.import(modulePath);
 	if (loaded && typeof loaded.getUsage === "function") {return loaded;}
 	if (loaded?.default && typeof loaded.default.getUsage === "function") {return loaded.default;}
@@ -270,7 +273,18 @@ if (command !== "usage") {
 if (!flags.module) {fail("usage: --module <implPath> is required");}
 if (!flags.impl) {fail("usage: --impl <implId> is required");}
 
-const source = await loadQuotaSource(flags.module);
+let hostAliases;
+if (flags.hostAliases) {
+	try {
+		hostAliases = JSON.parse(flags.hostAliases);
+	} catch {
+		fail("usage: --host-aliases must be a JSON object of paths");
+	}
+	if (!isRecord(hostAliases) || Object.values(hostAliases).some((value) => typeof value !== "string")) {
+		fail("usage: --host-aliases must be a JSON object of paths");
+	}
+}
+const source = await loadQuotaSource(flags.module, hostAliases);
 if (!isRecord(source)) {fail(`could not load source from "${flags.module}"`);}
 const context = { settings: buildSettings(flags.config, flags.impl) };
 await runUsage(flags, source, context);

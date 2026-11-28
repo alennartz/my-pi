@@ -7,8 +7,10 @@
  */
 
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { getPackageDir } from "@earendil-works/pi-coding-agent";
 import type {
 	ExtensionAPI,
 	ExtensionContext,
@@ -160,10 +162,51 @@ export function refreshStatusline(
 	ctx.ui.setStatus("quota-providers", line);
 }
 
-/** Load and validate a quota-source module. */
-async function loadQuotaSource(modulePath: string): Promise<QuotaSource> {
+const PI_HOST_MODULES = [
+	"@earendil-works/pi-coding-agent",
+	"@earendil-works/pi-agent-core",
+	"@earendil-works/pi-tui",
+	"@earendil-works/pi-ai/providers/all",
+	"@earendil-works/pi-ai/compat",
+	"@earendil-works/pi-ai/models",
+	"@earendil-works/pi-ai/oauth",
+	"@earendil-works/pi-ai",
+	"typebox/compile",
+	"typebox/value",
+	"typebox",
+] as const;
+
+async function resolvePiHostAliases(): Promise<Record<string, string>> {
 	const { createJiti } = await import("jiti");
-	const jiti = createJiti(import.meta.url, { interopDefault: true });
+	const packageDir = getPackageDir();
+	const hostResolver = createJiti(join(packageDir, "package.json"), { alias: {} });
+	const aliases = { ...createJiti(import.meta.url).options.alias };
+	// Pi's extension view includes legacy exports absent from the pi-ai package root.
+	const piAiView = join(packageDir, "dist/core/extensions/pi-ai-extension-view.js");
+	for (const name of PI_HOST_MODULES) {
+		let resolved: string | undefined;
+		if (name === "@earendil-works/pi-ai" && existsSync(piAiView)) {resolved = piAiView;}
+		if (!resolved) {
+			try {resolved = fileURLToPath(hostResolver.esmResolve(name));} catch { /* Try the host loader below. */ }
+		}
+		if (!resolved && typeof require === "function") {
+			try {resolved = require.resolve(name);} catch { /* The host may provide a virtual module. */ }
+		}
+		if (!resolved) {continue;}
+		aliases[name] = resolved;
+		if (name.startsWith("@earendil-works/")) {
+			aliases[name.replace("@earendil-works/", "@mariozechner/")] = resolved;
+		} else if (name.startsWith("typebox")) {
+			aliases[name.replace("typebox", "@sinclair/typebox")] = resolved;
+		}
+	}
+	return aliases;
+}
+
+/** Load and validate a quota-source module. */
+async function loadQuotaSource(modulePath: string, aliases: Record<string, string>): Promise<QuotaSource> {
+	const { createJiti } = await import("jiti");
+	const jiti = createJiti(import.meta.url, { interopDefault: true, alias: aliases });
 	const loaded = await jiti.import<unknown>(modulePath);
 	const source = loaded && typeof loaded === "object" && "getUsage" in loaded
 		? loaded
@@ -183,6 +226,7 @@ function spawnUsageRefresh(record: RecordWithRunner): void {
 			record.runnerPath,
 			"usage",
 			"--module", record.modulePath,
+			"--host-aliases", JSON.stringify(record.hostAliases),
 			"--impl", record.id,
 			"--config", record.configPath,
 			"--cache", record.paths.usage,
@@ -197,7 +241,7 @@ function spawnUsageRefresh(record: RecordWithRunner): void {
 
 // `runnerPath` is fixed for the extension lifetime. Keeping it on each record
 // makes the detached poll operation explicit and avoids another mutable lookup.
-type RecordWithRunner = ProviderRecord & { runnerPath: string };
+type RecordWithRunner = ProviderRecord & { runnerPath: string; hostAliases: Record<string, string> };
 
 /** The registry surface the quota bridge reads. */
 type ProviderRegistry = ModelRegistry & {
@@ -269,6 +313,7 @@ export default async function quotaProvidersExtension(pi: ExtensionAPI): Promise
 			if (!attachments.some((attachment) => attachment.enabled)) {return;}
 			const discovered = await discoverQuotaSources(ctx.cwd, agentDir, ctx.isProjectTrusted());
 			for (const warning of discovered.warnings) {console.warn(warning);}
+			const hostAliases = await resolvePiHostAliases();
 			for (const attachment of attachments) {
 				if (!attachment.enabled) {continue;}
 				const modulePath = discovered.sources.get(attachment.providerId);
@@ -279,7 +324,7 @@ export default async function quotaProvidersExtension(pi: ExtensionAPI): Promise
 					continue;
 				}
 				try {
-					await loadQuotaSource(modulePath);
+					await loadQuotaSource(modulePath, hostAliases);
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
 					console.warn(
@@ -295,6 +340,7 @@ export default async function quotaProvidersExtension(pi: ExtensionAPI): Promise
 					policy: attachment.policy,
 					hasUsageSeam: true,
 					runnerPath,
+					hostAliases,
 				});
 				providerRecords.push(record);
 				providerIdToRecord.set(record.id, record);
