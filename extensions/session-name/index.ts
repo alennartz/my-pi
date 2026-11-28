@@ -9,6 +9,12 @@ function normalizeName(raw: string): string {
 }
 
 export default function (pi: ExtensionAPI) {
+	pi.on("session_start", (_event, ctx) => {
+		if (ctx.hasUI) {registerSessionName(pi);}
+	});
+}
+
+function registerSessionName(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "set_session_name",
 		label: "Set Session Name",

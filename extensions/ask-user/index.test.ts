@@ -1,19 +1,55 @@
 import { describe, expect, it, vi } from "vitest";
 import askUser from "./index.ts";
 
+function setup() {
+	const registerTool = vi.fn();
+	askUser({
+		registerTool,
+		on: (_event: string, handler: (event: unknown, ctx: { hasUI: boolean }) => void) => {
+			handler({}, { hasUI: true });
+		},
+	} as any);
+	return registerTool.mock.calls[0][0];
+}
+
+const params = {
+	title: "Choose",
+	options: [{ label: "Continue" }, { label: "Stop", description: "End the task" }],
+};
+
 describe("ask_user tool", () => {
 	it("marks itself model-only and refuses execution without UI", async () => {
-		const registerTool = vi.fn();
-		askUser({ registerTool } as any);
-
-		const tool = registerTool.mock.calls[0][0];
+		const tool = setup();
 		expect(tool.exposure).toBe("model-only");
-		await expect(tool.execute(
-			"call-1",
-			{ title: "Choose", options: [{ label: "Continue" }] },
-			undefined,
-			undefined,
-			{ hasUI: false },
-		)).rejects.toThrow("ask_user requires an interactive terminal.");
+		await expect(tool.execute("call-1", params, undefined, undefined, { hasUI: false }))
+			.rejects.toThrow("ask_user requires an interactive terminal.");
+	});
+
+	it("returns a selection and its annotation from the terminal UI", async () => {
+		const tool = setup();
+		const ctx = {
+			hasUI: true,
+			ui: { custom: vi.fn().mockResolvedValue({ label: "Stop", index: 1, annotation: "Done" }) },
+		};
+		const result = await tool.execute("call-1", params, undefined, undefined, ctx);
+		expect(result.details).toEqual({ label: "Stop", index: 1, annotation: "Done" });
+		expect(result.content[0].text).toContain("Annotation: Done");
+	});
+
+	it("uses the selector when custom UI is unavailable", async () => {
+		const tool = setup();
+		const ctx = {
+			hasUI: true,
+			ui: { custom: vi.fn().mockResolvedValue(undefined), select: vi.fn().mockResolvedValue("2. Stop — End the task") },
+		};
+		const result = await tool.execute("call-1", params, undefined, undefined, ctx);
+		expect(result.details).toEqual({ label: "Stop", index: 1 });
+	});
+
+	it("returns cancellation when the user dismisses the prompt", async () => {
+		const tool = setup();
+		const ctx = { hasUI: true, ui: { custom: vi.fn().mockResolvedValue(null) } };
+		const result = await tool.execute("call-1", params, undefined, undefined, ctx);
+		expect(result.details).toEqual({ cancelled: true });
 	});
 });

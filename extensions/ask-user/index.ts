@@ -4,11 +4,15 @@ import { registerLooseTool } from "../../lib/tool-args.ts";
 import { showAskUser } from "../../lib/components/ask-user.ts";
 
 export default function (pi: ExtensionAPI) {
+	pi.on("session_start", (_event, ctx) => {
+		if (ctx.hasUI) {registerAskUser(pi);}
+	});
+}
+
+function registerAskUser(pi: ExtensionAPI) {
 	registerLooseTool(pi, {
 		name: "ask_user",
 		label: "Ask User",
-		// Interactive tool — no-UI loadouts exclude model-only tools, and the
-		// exposure blocks nested calls through codemode and ctx.executeTool.
 		exposure: "model-only",
 		description:
 			"Show a single-select list of 1 to 9 options, each with an optional description. Returns the chosen label, its option number, and any annotation. Returns a cancelled result if the user dismisses the list. Title must be 160 characters or less.",

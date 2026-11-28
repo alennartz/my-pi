@@ -22,6 +22,9 @@ let factory: (pi: any) => void;
 function mockPi(initialName?: string) {
 	const state = { name: initialName, appends: [] as string[] };
 	const api = {
+		on: (_event: string, handler: (event: unknown, ctx: { hasUI: boolean }) => void) => {
+			handler({}, { hasUI: true });
+		},
 		registerTool: vi.fn((def: ToolDef) => {
 			tool = def;
 		}),

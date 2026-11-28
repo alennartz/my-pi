@@ -32,7 +32,6 @@ import type { AgentPath } from './agent-path.js';
 import { toolCallUpdateView, toolExecutionStartView } from './pi-events.js';
 import { asRecord, booleanField, stringField } from './narrow.js';
 import type { Component } from '@earendil-works/pi-tui';
-import { excludeModelOnlyTools } from "./child-tool-policy.js";
 import { getPersistencePaths } from "./persistence.js";
 import { serializeAgentComplete, serializeAgentMessage, serializeAgentRemoved, serializeAgentResurrected } from './messages.js';
 import { hasLiveBackgroundWork } from "./activity.js";
@@ -824,7 +823,6 @@ class SubagentSessionOwner {
 		pi.on("session_info_changed", async (event) => {
 			(await this.waitForActiveSession()).dashboard.setSessionName(event.name);
 		});
-		pi.on("tool_call", (event, ctx) => this.handleToolCall(event.toolName, ctx));
 		pi.on("tool_execution_start", async (event) => this.handleToolExecutionStart(event));
 		pi.on("before_agent_start", async (event, ctx) => this.handleBeforeAgentStart(event, ctx));
 	}
@@ -900,13 +898,6 @@ class SubagentSessionOwner {
 		});
 	}
 
-	private handleToolCall(toolName: string, ctx: ExtensionContext): { block: true; reason: string } | undefined {
-		if (ctx.hasUI) {return undefined;}
-		const tool = this.pi.getAllTools().find((candidate) => candidate.name === toolName);
-		if (tool?.exposure !== "model-only") {return undefined;}
-		return { block: true, reason: "Model-only tools are unavailable in sessions without UI." };
-	}
-
 	private async handleToolExecutionStart(event: Parameters<typeof toolExecutionStartView>[0]): Promise<void> {
 		const session = await this.waitForActiveSession();
 		if (this.scope.kind !== "root") {return;}
@@ -933,11 +924,6 @@ class SubagentSessionOwner {
 		const triggerId = event.messageType === "custom" && event.message.customType === "subagents"
 			? stringField(asRecord(event.message.details), "subagentNoticeId") : undefined;
 		this.turns.prepareRun(triggerId);
-		if (!ctx.hasUI) {
-			const activeTools = this.pi.getActiveTools();
-			const childTools = excludeModelOnlyTools(activeTools, this.pi.getAllTools());
-			if (childTools.length !== activeTools.length) {this.pi.setActiveTools(childTools);}
-		}
 		if (!this.pi.getActiveTools().includes("subagent")) {return undefined;}
 		const agents = session.environment.discoverAgents(ctx.cwd).agents;
 		const lines = [""];

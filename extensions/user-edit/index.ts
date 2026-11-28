@@ -6,11 +6,15 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 
 export default function (pi: ExtensionAPI) {
+	pi.on("session_start", (_event, ctx) => {
+		if (ctx.hasUI) {registerUserEdit(pi);}
+	});
+}
+
+function registerUserEdit(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "user_edit",
 		label: "User Edit",
-		// Interactive tool — no-UI loadouts exclude model-only tools, and the
-		// exposure blocks nested calls through codemode and ctx.executeTool.
 		exposure: "model-only",
 		description:
 			"Open a file in the built-in editor for the user to edit manually. The user can modify the content and save, or cancel. Returns whether the file was saved or the edit was cancelled. Creates the file on save if it does not exist.",

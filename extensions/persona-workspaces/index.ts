@@ -239,6 +239,13 @@ export default function personaWorkspaces(pi: ExtensionAPI) {
 		return bindDeclaredFrontMatter(pi, ctx, workspace);
 	});
 
+	// Include tools registered by other session_start handlers in the persona loadout.
+	pi.on("resources_discover", (_event, ctx) => {
+		if (getSubagentPersona(ctx.sessionManager) || isSubagentChildSession(ctx.sessionManager)) {return;}
+		const tools = loadWorkspacePersona(ctx.cwd)?.tools;
+		if (tools) {bindDeclaredTools(pi, tools);}
+	});
+
 	pi.on("before_agent_start", (event, ctx) => {
 		const plan = planRunBinding({
 			workspace: loadWorkspacePersona(ctx.cwd),
@@ -483,10 +490,11 @@ async function bindDeclaredFrontMatter(
 	declaration: PersonaDeclaration,
 ): Promise<void> {
 	if (declaration.model) {await bindDeclaredModel(pi, ctx, declaration.model);}
-	if (declaration.tools) {
-		// Exactly the child-side normalization, shared semantics included.
-		pi.setActiveTools(resolveChildToolPolicy({ kind: "persona", tools: declaration.tools }).allowedTools ?? []);
-	}
+	if (declaration.tools) {bindDeclaredTools(pi, declaration.tools);}
+}
+
+function bindDeclaredTools(pi: ExtensionAPI, tools: string[]): void {
+	pi.setActiveTools(resolveChildToolPolicy({ kind: "persona", tools }).allowedTools ?? []);
 }
 
 /**

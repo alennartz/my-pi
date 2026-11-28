@@ -4,7 +4,8 @@ import * as path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import type { AssistantMessage, FauxProviderHandle, Message, SimpleStreamOptions, TranscriptContext } from "@earendil-works/pi-ai";
-import { getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
+import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
+import { Type } from "typebox";
 import {
 	createAgentSessionFromServices,
 	createAgentSessionRuntime,
@@ -206,7 +207,7 @@ function reloadCards(presenters: SubagentPresenters, ownerPath: AgentPath, entri
 // ---------------------------------------------------------------------------
 
 type Reply = AssistantMessage | Promise<AssistantMessage>;
-type ChildTurn = Readonly<{ id: string; last: Message; signal: AbortSignal | undefined }>;
+type ChildTurn = Readonly<{ id: string; last: Message; signal: AbortSignal | undefined; tools: readonly string[] }>;
 type ChildScript = (turn: ChildTurn) => Reply | undefined;
 
 const IDENTITY = /<subagent_identity>\s*<id>([^<]+)<\/id>/;
@@ -250,7 +251,7 @@ class ScriptedModel {
 		await this.attached(id);
 		await this.gates.get(id);
 		const script = this.childScripts.get(id);
-		const scripted = script?.({ id, last, signal: options?.signal });
+		const scripted = script?.({ id, last, signal: options?.signal, tools: getCurrentTools(context.messages).map((tool) => tool.name) });
 		return scripted ? await scripted : defaultChildReply(id, last);
 	}
 
@@ -599,6 +600,48 @@ async function startWithWorker(): Promise<RootHarness> {
 }
 
 describe("subagent presenters round trip", () => {
+	it("lets a headless child see and call a non-interactive model-only tool", async () => {
+		const root = await start();
+		const hook = "__subagentModelOnlyFixture";
+		(globalThis as Record<string, unknown>)[hook] = (pi: ExtensionAPI) => pi.registerTool({
+			name: "model_only_probe",
+			label: "Model-only probe",
+			description: "Return whether the session has a UI.",
+			exposure: "model-only",
+			parameters: Type.Object({}),
+			async execute(_id, _params, _signal, _onUpdate, ctx) {
+				return { content: [{ type: "text", text: ctx.hasUI ? "UI" : "headless" }], details: {} };
+			},
+		});
+		const extensionDir = path.join(workspace.cwd, ".pi", "extensions");
+		fs.mkdirSync(extensionDir, { recursive: true });
+		fs.writeFileSync(path.join(extensionDir, "model-only.ts"), `export default function (pi) { globalThis.${hook}(pi); }\n`);
+		let declaredToModel = false;
+		model.childScripts.set("worker", ({ last, tools }) => {
+			if (last.role === "toolResult") {return fauxAssistantMessage("finished");}
+			declaredToModel = tools.includes("model_only_probe");
+			return calls(["model_only_probe", {}]);
+		});
+		model.steps.set("spawn", SPAWN_WORKER);
+		try {
+			await root.step("spawn");
+			await root.quiesce();
+			const worker = root.children.get("worker");
+			const results = worker?.session.sessionManager.getEntries().flatMap((entry) =>
+				entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolName === "model_only_probe"
+					? [entry.message]
+					: [],
+			);
+			expect(declaredToModel).toBe(true);
+			expect(results).toContainEqual(expect.objectContaining({
+				isError: false,
+				content: [{ type: "text", text: "headless" }],
+			}));
+		} finally {
+			delete (globalThis as Record<string, unknown>)[hook];
+		}
+	});
+
 	it("keeps a spawn and its child completion notice equal live and reloaded", async () => {
 		const root = await startWithWorker();
 

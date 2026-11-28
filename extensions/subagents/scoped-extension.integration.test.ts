@@ -316,23 +316,20 @@ function makePort(id: string): MessagePort & { emit(message: RoutedMessage): voi
 	return port;
 }
 
-function makePi(options: { activeTools?: string[]; registeredTools?: any[] } = {}) {
+function makePi(options: { activeTools?: string[] } = {}) {
 	const tools = new Map<string, RegisteredTool>();
 	const handlers = new Map<string, (...args: any[]) => any>();
 	const commands = new Map<string, any>();
-	let activeTools = options.activeTools ?? [
+	const activeTools = options.activeTools ?? [
 		"list_models", "subagent", "fork", "send", "respond", "check_status",
 		"teardown", "resurrect", "await_agents", "interrupt",
 	];
-	const registeredTools = options.registeredTools ?? [];
 	const pi = {
 		registerTool: vi.fn((tool: RegisteredTool) => tools.set(tool.name, tool)),
 		registerCommand: vi.fn((name: string, command: any) => commands.set(name, command)),
 		on: vi.fn((event: string, handler: (...args: any[]) => any) => handlers.set(event, handler)),
 		getCommands: vi.fn(() => []),
 		getActiveTools: vi.fn(() => activeTools),
-		getAllTools: vi.fn(() => registeredTools),
-		setActiveTools: vi.fn((names: string[]) => { activeTools = names; }),
 		getThinkingLevel: vi.fn(() => "medium"),
 		sendMessage: vi.fn((message: { customType: string; content: string; details?: unknown }) => committedEntries.push({ type: "custom_message", ...message })),
 		appendEntry: vi.fn(),
@@ -529,61 +526,6 @@ describe("child-scoped extension routing", () => {
 
 		const result = await execute(tools, "send", { to: "scout", message: "hello", expectResponse: false }, ctx);
 		expect(result.details.subagent.data.parameters).toEqual({ to: "scout", target: ["scout"], message: "hello", expectResponse: false });
-	});
-
-	it("removes model-only tools from a child before its model request", async () => {
-		const uplink = makePort("child");
-		const { pi, handlers } = makePi({
-			activeTools: ["read", "ask_user", "user_edit", "subagent", "respond"],
-			registeredTools: [
-				{ name: "read", exposure: "direct" },
-				{ name: "ask_user", exposure: "model-only" },
-				{ name: "user_edit", exposure: "model-only" },
-				{ name: "subagent", exposure: "direct" },
-				{ name: "respond", exposure: "direct" },
-			],
-		});
-		await createSubagentsExtension({
-			kind: "child",
-			registry,
-			path: ["child"],
-			identity: { id: "child", task: "work", channels: ["parent"] },
-			uplink,
-			services: makeServices(),
-		})(pi as any);
-		const parentSessionFile = path.join(tmpRoot!, "child.jsonl");
-		fs.writeFileSync(parentSessionFile, "");
-		const ctx = makeContext(parentSessionFile, { mode: "print", hasUI: false });
-		await startSession(handlers, ctx);
-		await handlers.get("before_agent_start")?.({ systemPromptOptions: { sections: {} } }, ctx);
-
-		expect(pi.setActiveTools).toHaveBeenCalledWith(["read", "subagent", "respond"]);
-		expect(pi.getActiveTools()).toEqual(["read", "subagent", "respond"]);
-		expect(await handlers.get("tool_call")?.({ toolName: "user_edit" }, ctx)).toEqual({
-			block: true,
-			reason: "Model-only tools are unavailable in sessions without UI.",
-		});
-	});
-
-	it("keeps model-only tools available when the session has UI", async () => {
-		const parentSessionFile = path.join(tmpRoot!, "parent.jsonl");
-		fs.writeFileSync(parentSessionFile, "");
-		const { pi, handlers } = makePi({
-			activeTools: ["ask_user", "user_edit", "subagent"],
-			registeredTools: [
-				{ name: "ask_user", exposure: "model-only" },
-				{ name: "user_edit", exposure: "model-only" },
-				{ name: "subagent", exposure: "direct" },
-			],
-		});
-		await createSubagentsExtension({ kind: "root" })(pi as any);
-		const ctx = makeContext(parentSessionFile);
-		await startSession(handlers, ctx);
-		await handlers.get("before_agent_start")?.({ systemPromptOptions: { sections: {} } }, ctx);
-
-		expect(pi.setActiveTools).not.toHaveBeenCalled();
-		expect(pi.getActiveTools()).toEqual(["ask_user", "user_edit", "subagent"]);
-		expect(await handlers.get("tool_call")?.({ toolName: "ask_user" }, ctx)).toBeUndefined();
 	});
 
 	it("starts a turn when an idle child receives a routed message", async () => {

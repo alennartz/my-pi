@@ -47,7 +47,12 @@ beforeEach(async () => {
 	// Capture the registered tool
 	const registerTool = vi.fn();
 	const mod = await import("./index.ts");
-	mod.default({ registerTool } as any);
+	mod.default({
+		registerTool,
+		on: (_event: string, handler: (event: unknown, ctx: { hasUI: boolean }) => void) => {
+			handler({}, { hasUI: true });
+		},
+	} as any);
 	tool = registerTool.mock.calls[0][0];
 });
 

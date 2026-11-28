@@ -348,8 +348,9 @@ than files:
 - `subagents`: use `subagent`, `fork`, `await_agents`, `interrupt`, `resurrect`,
   and related tools. Agent definitions and model tiers are documented above.
   Child sessions bind extensions in print mode without a UI context, so
-  `ctx.hasUI` is false and Pi supplies no-op UI methods. Subagents do not expose
-  tools with `model-only` exposure. In Pimote, one provider per root supplies
+  `ctx.hasUI` is false and Pi supplies no-op UI methods. Child tool policies
+  allow `model-only` tools unless a separate policy excludes them. In Pimote,
+  one provider per root supplies
   the hierarchy, controls, and views that borrow existing child sessions.
   Opening, closing, or reconnecting a view does not affect `await_agents`.
   Use the child's Hold control to keep its result from the parent. The hold
@@ -371,10 +372,10 @@ than files:
 - `session-name`: use `set_session_name` with `oldName` set to the current name,
   or `""` when unnamed; names are trimmed, line breaks become spaces, and names
   are limited to 200 characters. A mismatched oldName fails without revealing
-  the current name, so a manual rename stands.
+  the current name, so a manual rename stands. The tool requires a UI context.
 - `print-prompt`: use `/sysprompt` to inspect the last rendered system prompt.
-- `ask-user`: root sessions use `ask_user`.
-- `user-edit`: use `user_edit` to open the built-in editor.
+- `ask-user`: root sessions with a UI context use `ask_user`.
+- `user-edit`: use `user_edit` to open the built-in editor. The tool requires a UI context.
 - `new-prompt`: use `/nprompt <name>` to create or edit `.pi/prompts/<name>.md` in the built-in editor. New files open with a compact scaffold that demonstrates prompt-template front matter and argument substitutions. Save, then run `/reload` to load the template as `/<name>`.
 
 ## Downstream code customization
