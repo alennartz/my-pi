@@ -250,16 +250,20 @@ loading, and pi's complete-provider registration seam
 Built-in quota-source modules loaded by the Quota Providers extension. The
 DevPass source reads LLM Gateway usage and catalog data for an `llmgateway`
 attachment. It reports the monthly window from `billingCycleAnchor` and an
-independent `premium-weekly` limit when the account provides one.
+independent `premium-weekly` limit when the account provides one. The OpenAI
+source reads app-specific ChatGPT windows and maps their usage percentages to
+configured API-dollar budgets.
 
 **Responsibilities:** provider-specific usage requests, billing-window
 interpretation, and model-to-limit membership mapping
 
 **Dependencies:** Quota Providers (typed source seam), LLM Gateway usage and
-catalog endpoints, `LLMGATEWAY_API_KEY`
+catalog endpoints, `LLMGATEWAY_API_KEY`, ChatGPT app usage endpoint, pi OAuth
+credentials
 
 **Files:**
 - `extensions/quota-providers/impls/devpass-quota.ts`
+- `extensions/quota-providers/impls/openai-quota.ts`
 
 ### Shared Tool Seam
 

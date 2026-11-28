@@ -175,6 +175,53 @@ anchor to calculate the monthly window. When the account reports a premium
 pool, it adds an independently resetting `premium-weekly` snapshot and maps
 premium model IDs from catalog prices.
 
+### Built-in OpenAI app quota source
+
+`extensions/quota-providers/impls/openai-quota.ts` reads the ChatGPT usage
+window for the active `openai` OAuth app. It uses the undocumented ChatGPT
+app-usage endpoint. It does not require the Codex CLI or register a provider.
+
+Attach it to `openai` and set an API-dollar budget for every reported window:
+
+```json
+{
+  "providers": {
+    "openai": {
+      "module": "~/src/my-pi/extensions/quota-providers/impls/openai-quota.ts",
+      "windowBudgets": {
+        "604800": 100
+      }
+    }
+  }
+}
+```
+
+Replace the module path and budget with your values. Each `windowBudgets` key
+is a window length in seconds. For example, `604800` is one week and `18000`
+is five hours. The source fails if a reported window lacks a budget. Set
+`lookaheadHours` below the window length to enable its soft cap.
+
+Budgets represent API-dollar equivalents, not charges. The source multiplies
+each window's reported usage percentage by its configured budget. Between
+polls, the quota ledger adds pi's estimated API-dollar cost. Those estimates
+can differ from OpenAI's subscription metering and reconcile at the next poll.
+The source uses app windows only. OpenAI does not document how those windows
+reflect usage by other apps.
+
+The active `openai` ChatGPT login must be stored in `<agentDir>/auth.json`.
+The source reads a separate `openai-codex` OAuth credential from
+`<agentDir>/quota-credentials/openai-codex/auth.json` and refreshes it when
+needed. Set `credentialPath` to use a different auth file; a leading `~/` is
+expanded. Both logins must use the same ChatGPT account and workspace. Keep
+the credential file private. To sign in or reconnect without changing your
+normal pi model list, use an isolated agent directory:
+
+```sh
+PI_CODING_AGENT_DIR="$HOME/.pi/agent/quota-credentials/openai-codex" pi auth login openai-codex
+```
+
+If your agent directory differs from `~/.pi/agent`, replace the path above.
+
 Quota sources are TypeScript modules. Follow the seam types in
 `extensions/quota-providers/lib/types.ts` when writing one outside this repo.
 
