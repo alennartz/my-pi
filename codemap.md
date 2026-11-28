@@ -2,7 +2,7 @@
 
 ## Overview
 
-A personal [pi coding agent](https://github.com/badlogic/pi-mono) package providing a development workflow pipeline (brainstorm → architect → test-write → test-review → impl-plan → implement → review → handle-review → manual-test → cleanup), standalone utility skills, a subagent orchestration system, the LLM Gateway provider, and quota attachment support. Built as a pi package with TypeScript extensions and Markdown skills.
+A personal [pi coding agent](https://github.com/badlogic/pi-mono) package providing a development workflow pipeline (brainstorm → architect → test-write → test-review → impl-plan → implement → review → handle-review → manual-test → cleanup), standalone utility skills, a subagent orchestration system, LLM Gateway and mock providers, and quota attachment support. Built as a pi package with TypeScript extensions and Markdown skills.
 
 ```mermaid
 graph LR
@@ -18,6 +18,7 @@ graph LR
   QuotaProviders["Quota Providers"] --> Subagents
   QuotaProviders --> QuotaProviderImplementations["Quota Provider Implementations"]
   LLMGatewayProvider["LLM Gateway Provider"]
+  MockProvider["Mock Provider"]
   MyPiDocumentation["My-pi Documentation"]
   UserEdit
   PromptTemplateCreator
@@ -223,6 +224,19 @@ LLM Gateway authentication
 
 **Files:**
 - `extensions/llm-gateway/**`
+
+### Mock Provider
+
+Native pi chat provider that echoes prompts or streams scripted responses.
+Pi executes scripted tool calls through its normal agent loop.
+
+**Responsibilities:** provider and model registration, scenario validation,
+transcript-scoped response selection, streaming, usage, and cancellation
+
+**Dependencies:** pi's provider registration and chat-stream APIs
+
+**Files:**
+- `extensions/mock-provider/**`
 
 ### Quota Providers
 

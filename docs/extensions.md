@@ -28,6 +28,7 @@ extension says so.
 | Autoflow autostart | `~/.pi/agent/autoflow.json` | `autoStart`, `command` |
 | Subagent model tiers | `~/.pi/agent/model-tiers.json` and `.pi/model-tiers.json` | `cheap`, `medium`, `smart`, `frontier` |
 | LLM Gateway provider | Environment and pi provider ID | `LLMGATEWAY_API_KEY`, provider ID `llmgateway` |
+| Mock provider | Pi model selection and prompt | `mock/mock`, scripted chat responses |
 | Quota attachments | Package `pi.quotaProviders`, `~/.pi/agent/quota-providers.json` | Provider source registration, source settings, and quota policy fields |
 | Workspace personas | `<cwd>/AGENTS.md` | `kind`, `name`, `icon`, `description`, `tools`, `model`, `skills`, body |
 | Model prompt overlays | `AGENTS.<model>.md` files | `models` front matter and Markdown body |
@@ -124,6 +125,66 @@ sessions:
 3. Keep model IDs unchanged. Only the provider ID changed.
 
 The migration applies to session and model-store data.
+
+## Mock provider
+
+Select `mock/mock` with `/model` or start pi with `--model mock/mock`. The model
+requires no credentials or network access. It does not change the default model.
+Plain text echoes unchanged. Input images are ignored.
+
+A prompt whose first line is exactly `mock:` describes scripted model responses:
+
+```text
+mock:
+thinking ["Checking", 200, " both files."]
+tool read {"path":"README.md"}
+tool read {"path":"package.json"}
+next
+text "Done."
+```
+
+Each `tool` line creates a tool call in the same response. **Pi runs real tools**
+with their usual permissions, validation, and hooks. The provider adds no
+sandbox. After the tool results, `next` selects the following response. Each
+response before `next` must contain a tool call. When a script ends after a tool
+call, the follow-up response is empty. A new user message starts a new script.
+
+Each nonempty line after the header is one directive. Indent and blank lines are
+ignored. Strings and objects use JSON syntax.
+
+| Directive | Behavior |
+| --- | --- |
+| `text <value>` | Add a text block. |
+| `thinking <value>` | Add a thinking block. |
+| `tool <name> <value>` | Add a tool call with object arguments. |
+| `wait <milliseconds>` | Pause before the next event. |
+| `usage <object>` | Set usage and cost for this response. |
+| `stop <reason>` | Set the successful stop reason: `stop`, `length`, or `toolUse`. |
+| `error <string>` | End the script with an error. |
+| `abort <string>` | End the script with an aborted response. |
+| `next` | Start the next response. |
+
+Text and thinking values are JSON strings or arrays of strings and pauses in
+milliseconds. Each string in an array produces a streamed chunk. Tool arguments
+are a JSON object or an array of chunks that concatenate to a JSON object. For
+example, `tool read ["{\"path\":", 100, "\"README.md\"}"]` streams the
+arguments in two chunks. Pauses are nonnegative integers up to 2147483647 ms.
+Cancelling the run interrupts a pause.
+
+Usage accepts nonnegative safe-integer counts `input`, `output`, `cacheRead`,
+`cacheWrite`, `cacheWrite1h`, `reasoning`, `imageOutput`, and `totalTokens`.
+Its `cost` object accepts nonnegative finite numbers `input`, `output`,
+`cacheRead`, `cacheWrite`, and `total`, plus the boolean `totalFromProvider`.
+Missing values are zero, except omitted totals are calculated from their
+components. If a calculated total exceeds its allowed range, the script is
+invalid. Use at most one `usage` and one `stop` per response. By default, a
+response with tool calls stops with `toolUse`; other responses stop with
+`stop`. `error` and
+`abort` must be the last directive and cannot share a response with `stop`.
+
+The provider validates the entire script before emitting any scripted content.
+If any directive is invalid, it echoes the original input and runs no tools.
+Scripts belong to their conversation and do not consume a shared response queue.
 
 ## Quota attachments
 
