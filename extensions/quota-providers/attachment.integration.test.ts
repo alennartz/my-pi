@@ -1,6 +1,7 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { InMemoryModelsStore } from "@earendil-works/pi-ai";
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -116,6 +117,19 @@ describe("quota attachments through the provider registry", () => {
 		events.get("message_end")?.({ message: { role: "assistant", provider: id, model: "premium", timestamp: Date.now(), usage: { cost: { total: 6 } } } }, ctx);
 		expect(() => stream(registry, id, "premium")).toThrow(/quota/i);
 		expect(stream(registry, id, "standard")).toBe("native-result");
+	});
+
+	it("shows a colored pace bar in the footer and /quota", async () => {
+		const { commands, ctx } = await setup("native", [snapshot(6)]);
+		ctx.hasUI = true;
+		await commands.get("quota").handler("", ctx);
+		const [key, footer] = ctx.ui.setStatus.mock.lastCall ?? [];
+		expect(key).toBe("quota-providers");
+		for (const line of [footer, ctx.ui.notify.mock.lastCall?.[0]]) {
+			expect(["\u001b[33m", "\u001b[93m"].some((code) => line.includes(code))).toBe(true);
+			expect(line).toMatch(/\[[^\]]*│[^\]]*\]/);
+			expect(stripVTControlCharacters(line)).toContain("$6/$10");
+		}
 	});
 
 	it("bypasses soft limits but not enforced hard limits", async () => {

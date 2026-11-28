@@ -163,6 +163,17 @@ file means no attachments. Set `PI_CODING_AGENT_DIR` to move this file and its
 cache. The extension stores state under
 `<agentDir>/cache/quota-providers/<provider-id>/`.
 
+The footer and `/quota` show the active model's limit with the least dollar
+headroom. The bar shows spend against the limit. `│` marks the spend expected
+at a steady pace through the reset. The bar color indicates the current spend:
+
+- Blue: below half of the pace.
+- Green: from half of the pace through the pace.
+- Yellow: above the pace but below halfway from the pace to the limit.
+- Red: at or above that halfway point.
+
+Colors are independent of soft-cap and hard-cap enforcement.
+
 ### Built-in DevPass quota source
 
 `extensions/quota-providers/impls/devpass-quota.ts` is a quota source for the

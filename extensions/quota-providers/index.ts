@@ -30,10 +30,10 @@ import {
 	unwrapQuotaProvider,
 	wrapProviderWithQuota,
 } from "./lib/provider-wrapper.js";
-import { applicableSnapshots, effectiveSpend, evaluateQuota, firstHitSnapshot } from "./lib/quota.js";
+import { applicableSnapshots, effectiveSpend, evaluateQuota, firstHitSnapshot, proratedLine } from "./lib/quota.js";
 import { modelLimitIdsFor, readUsageCache } from "./lib/usage-cache.js";
 import type { CachePaths } from "./lib/config.js";
-import type { QuotaPolicy, QuotaSource } from "./lib/types.js";
+import type { QuotaPolicy, QuotaSource, UsageSnapshot } from "./lib/types.js";
 import {
 	getOrCreateSessionTreeStore,
 	registerSessionIdTreeStore,
@@ -109,6 +109,30 @@ function formatDaysAhead(days: number): string {
 	return `${days < 0 ? "-" : "+"}${text}d`;
 }
 
+function ansiForeground(code: number, text: string): string {
+	return text ? `\u001b[${code}m${text}\u001b[39m` : "";
+}
+
+function formatQuotaProgress(snapshot: UsageSnapshot, spend: number, now: number): string {
+	const amounts = `${formatDollars(spend)}/${formatDollars(snapshot.quota)}`;
+	if (snapshot.quota <= 0 || snapshot.windowEnd <= snapshot.windowStart || !Number.isFinite(spend)) {
+		return `pace unavailable ${amounts}`;
+	}
+
+	const width = 20;
+	const pace = proratedLine(snapshot, now) / snapshot.quota;
+	const usage = Math.max(0, Math.min(1, spend / snapshot.quota));
+	const color = usage < pace / 2 ? 94 : usage <= pace ? 92 : usage < (pace + 1) / 2 ? 93 : 91;
+	const filled = usage > 0 ? Math.max(1, Math.round(usage * width)) : 0;
+	const marker = Math.round(pace * width);
+	const segment = (start: number, end: number) => {
+		const full = Math.max(0, Math.min(end, filled) - start);
+		return ansiForeground(color, "━".repeat(full)) + ansiForeground(90, "─".repeat(end - start - full));
+	};
+	const bar = `${segment(0, marker)}│${segment(marker, width)}`;
+	return `[${bar}] ${ansiForeground(color, formatDollars(spend))}/${formatDollars(snapshot.quota)}`;
+}
+
 /** Build the compact footer line for the active model. */
 function buildFooterLine(
 	record: ProviderRecord,
@@ -136,7 +160,7 @@ function buildFooterLine(
 	else if (bypassActive) {suffix = " · bypassed";}
 	else if (verdict.state === "soft-exceeded") {suffix = " · soft cap";}
 
-	return `quota: ${formatDollars(spend)}/${formatDollars(snapshot.quota)} ${delta}→${resetDate}${suffix}`;
+	return `quota: ${delta}→${resetDate}${suffix} ${formatQuotaProgress(snapshot, spend, now)}`;
 }
 
 /** Push (or clear) the quota statusline. */
