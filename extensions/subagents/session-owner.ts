@@ -1113,6 +1113,7 @@ class SubagentSessionOwner {
 			outputSchema: TeardownResultSchema,
 			description: "Remove an agent or tear down all agents. Returns a completion report.",
 			promptSnippet: "Remove agents no longer needed; idle or errored agents stay usable, so send new messages to restart or continue work.",
+			promptGuidelines: ["After a subagent finishes its task, use teardown to remove it."],
 			parameters: TeardownParamsSchema,
 			execute: async (_toolCallId, params, signal, _onUpdate, ctx) => this.runWhenReady(signal, () => this.teardownAgents(params, ctx)),
 		});
