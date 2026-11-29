@@ -498,9 +498,12 @@ than files:
 - `subagents`: use `subagent`, `fork`, `await_agents`, `interrupt`, `resurrect`,
   and related tools. Agent definitions and model tiers are documented above.
   Child sessions bind extensions in print mode without a UI context, so
-  `ctx.hasUI` is false and Pi supplies no-op UI methods. Child tool policies
-  allow `model-only` tools unless a separate policy excludes them. In Pimote,
-  one provider per root supplies
+  `ctx.hasUI` is false and Pi supplies no-op UI methods. Children load Pi's
+  `builtin:codemode`, `builtin:tool-search`, and `builtin:mcp` extensions.
+  Pi's extension replacement and disable rules apply. MCP servers come from
+  extension registrations and the usual user and trusted-project configuration.
+  Persona and fork tool policies remain in effect. Child tool policies allow
+  `model-only` tools unless a separate policy excludes them. In Pimote, one provider per root supplies
   the hierarchy, controls, and views that borrow existing child sessions.
   Opening, closing, or reconnecting a view does not affect `await_agents`.
   Use the child's Hold control to keep its result from the parent. The hold

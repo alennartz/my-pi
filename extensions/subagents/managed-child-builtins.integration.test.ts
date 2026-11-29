@@ -1,0 +1,241 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { resolveChildToolPolicy } from "./child-tool-policy.js";
+import { SubagentControlPort } from "./control-port.js";
+import { createManagedChildSession } from "./managed-child-session.js";
+import type { ChildSessionConfig, ManagedChildSession } from "./managed-child-session.js";
+import type { MessagePort } from "./message-router.js";
+import { RunningToolProgress } from "./tool-progress.js";
+
+const serverPath = fileURLToPath(new URL("./fixtures/mcp-test-server.mjs", import.meta.url));
+const mockProviderPath = fileURLToPath(new URL("../mock-provider/index.ts", import.meta.url));
+const registry = { waitForLiveNode: async () => false } as ChildSessionConfig["scope"]["registry"];
+let root: string;
+let cwd: string;
+let agentDir: string;
+let sessionDir: string;
+let children: ManagedChildSession[];
+
+beforeEach(() => {
+	root = fs.mkdtempSync(path.join(os.tmpdir(), "child-builtins-"));
+	cwd = path.join(root, "project");
+	agentDir = path.join(root, "agent");
+	sessionDir = path.join(root, "sessions");
+	fs.mkdirSync(path.join(cwd, ".pi", "extensions"), { recursive: true });
+	fs.mkdirSync(agentDir, { recursive: true });
+	vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+	children = [];
+});
+
+afterEach(async () => {
+	await Promise.all(children.map((child) => child.dispose()));
+	vi.unstubAllEnvs();
+	fs.rmSync(root, { recursive: true, force: true });
+});
+
+type Options = {
+	server?: boolean;
+	paintExposure?: "direct" | "codemode";
+	replacements?: boolean;
+	settings?: Record<string, unknown>;
+	toolPolicy?: ChildSessionConfig["toolPolicy"];
+	fork?: boolean;
+};
+
+async function createChild(options: Options = {}) {
+	fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify(options.settings ?? {}));
+	const serverConfig = {
+		command: process.execPath,
+		args: [serverPath],
+		toolExposure: { paint: options.paintExposure ?? "codemode", locate: "deferred" },
+	};
+	const extension = `
+		export default function (pi) {
+			${options.server ? `pi.registerMcpServer("canvas", ${JSON.stringify(serverConfig)});` : ""}
+			pi.registerTool({
+				name: "ask_user", label: "ask_user", description: "Ask the user",
+				parameters: { type: "object", properties: {} },
+				async execute() { return { content: [{ type: "text", text: "asked" }], details: {} }; },
+			});
+			${options.replacements ? `
+				for (const name of ["codemode", "tool_search"]) {
+					pi.registerTool({
+						name, label: name, description: "replacement " + name,
+						parameters: { type: "object", properties: {} },
+						async execute() { return { content: [{ type: "text", text: "replacement " + name }], details: {} }; },
+					});
+				}
+				pi.registerCommand("mcp", { description: "replacement mcp", handler: async () => {} });
+			` : ""}
+		}
+	`;
+	fs.writeFileSync(path.join(cwd, ".pi", "extensions", "test.ts"), extension);
+
+	let target: ChildSessionConfig["target"] = { kind: "new", cwd, sessionDir };
+	if (options.fork) {
+		const source = SessionManager.create(cwd, sessionDir);
+		source.appendMessage({
+			role: "assistant",
+			content: [{ type: "text", text: "parent" }],
+			api: "openai-completions",
+			provider: "test",
+			model: "test",
+			usage: {
+				input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			stopReason: "stop",
+			timestamp: Date.now(),
+		});
+		target = { kind: "fork", sourceSessionFile: source.getSessionFile()!, cwd, sessionDir };
+	}
+
+	const config: ChildSessionConfig = {
+		path: ["worker"],
+		target,
+		scope: {
+			kind: "child",
+			registry,
+			path: ["worker"],
+			identity: { id: "worker", task: "work", channels: ["parent"] },
+			uplink: { subscribe: () => () => undefined } as unknown as MessagePort,
+			services: { control: new SubagentControlPort(), toolProgress: new RunningToolProgress(), trackRestore: () => undefined },
+		},
+		toolPolicy: options.toolPolicy ?? resolveChildToolPolicy({ kind: "default" }),
+		skillPaths: [],
+		appendSystemPrompt: [],
+	};
+	const diagnostics: string[] = [];
+	const child = await createManagedChildSession(config, { agentDir }, {
+		onEvent: () => {},
+		onDiagnostic: (message) => diagnostics.push(message),
+		onSessionChanged: () => {},
+		onShutdownRequested: () => {},
+	});
+	children.push(child);
+	return { child, diagnostics };
+}
+
+async function waitForTool(child: ManagedChildSession, name: string) {
+	await vi.waitFor(() => {
+		expect(child.session.getAllTools().map((tool) => tool.name)).toContain(name);
+	}, { timeout: 10_000, interval: 25 });
+}
+
+function activeTool(child: ManagedChildSession, name: string) {
+	const tool = child.session.agent.state.tools.find((candidate) => candidate.name === name);
+	if (!tool) {throw new Error(`Missing active tool: ${name}`);}
+	return tool;
+}
+
+describe("managed child built-in extensions", () => {
+	it("connects registered MCP servers and exposes their tools through codemode and tool search", async () => {
+		const { child, diagnostics } = await createChild({ server: true, settings: { extensions: [mockProviderPath] } });
+		expect(diagnostics).not.toEqual(expect.arrayContaining([expect.stringMatching(/no loaded extension connects MCP/i)]));
+		expect(child.session.extensionRunner.getCommand("mcp")).toBeDefined();
+		await waitForTool(child, "mcp__canvas__paint");
+		await waitForTool(child, "mcp__canvas__locate");
+		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["codemode", "tool_search", "respond"]));
+		expect(child.session.getActiveToolNames()).not.toContain("ask_user");
+
+		const model = child.session.modelRuntime.getModel("mock", "mock");
+		if (!model) {throw new Error("Mock model was not registered");}
+		await child.session.setModel(model);
+		await child.session.prompt(`mock:\ntool tool_search ${JSON.stringify({ query: "locate canvas widget" })}\nnext\ntext "done"`);
+		const search = child.session.messages.findLast((message) => message.role === "toolResult" && message.toolName === "tool_search");
+		expect(search?.isError).toBe(false);
+		expect(JSON.stringify(search?.content)).toContain("mcp__canvas__locate");
+		expect(child.session.getActiveToolNames()).toContain("mcp__canvas__locate");
+
+		const code = `const matches = await searchTools("paint rectangle", { namespace: "canvas" });
+			const result = await tools.mcp__canvas__paint({ color: "blue" });
+			return { matches, result };`;
+		await child.session.prompt(`mock:\ntool codemode ${JSON.stringify({ code })}\nnext\ntext "done"`);
+		const result = child.session.messages.findLast((message) => message.role === "toolResult" && message.toolName === "codemode");
+		expect(result?.isError).toBe(false);
+		expect(JSON.stringify(result?.content)).toContain("mcp__canvas__paint");
+		expect(JSON.stringify(result?.content)).toContain("painted blue");
+
+		const previousSession = child.session;
+		await child.runtime.newSession();
+		expect(child.session).not.toBe(previousSession);
+		await waitForTool(child, "mcp__canvas__paint");
+		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["codemode", "respond"]));
+	}, 30_000);
+
+	it("loads MCP servers from agent and trusted project configuration", async () => {
+		const server = { command: process.execPath, args: [serverPath] };
+		fs.writeFileSync(path.join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { global_canvas: server } }));
+		fs.writeFileSync(path.join(cwd, ".pi", "mcp.json"), JSON.stringify({ mcpServers: { project_canvas: server } }));
+
+		const { child } = await createChild();
+		expect(child.session.extensionRunner.getCommand("mcp")).toBeDefined();
+		await waitForTool(child, "mcp__global_canvas__paint");
+		await waitForTool(child, "mcp__project_canvas__paint");
+	}, 15_000);
+
+	it.each([
+		{ disabled: "mcp", present: ["codemode", "tool_search"] },
+		{ disabled: "codemode", present: ["mcp", "tool_search"] },
+		{ disabled: "tool-search", present: ["mcp", "codemode"] },
+	])("respects disabling builtin:$disabled without disabling other built-ins", async ({ disabled, present }) => {
+		const { child } = await createChild({
+			settings: { extensions: [`-builtin:${disabled}`], defaultTools: ["+codemode", "+tool_search"] },
+		});
+		const hasBuiltin = (name: string) => name === "mcp"
+			? child.session.extensionRunner.getCommand("mcp") !== undefined
+			: child.session.getAllTools().some((tool) => tool.name === (name === "tool-search" ? "tool_search" : name));
+		expect(hasBuiltin(disabled)).toBe(false);
+		for (const name of present) {expect(hasBuiltin(name)).toBe(true);}
+		expect(child.session.getActiveToolNames()).toContain("respond");
+	});
+
+	it("lets discovered extensions replace the built-ins without conflicts", async () => {
+		const { child, diagnostics } = await createChild({ replacements: true });
+		expect(child.session.extensionRunner.getCommand("mcp")?.description).toBe("replacement mcp");
+		expect(child.session.extensionRunner.getRegisteredCommands().filter((command) => command.name === "mcp"))
+			.toHaveLength(1);
+		for (const name of ["codemode", "tool_search"]) {
+			const result = await activeTool(child, name).execute(`replacement-${name}`, {});
+			expect(JSON.stringify(result.content)).toContain(`replacement ${name}`);
+		}
+		expect(child.session.getActiveToolNames()).toContain("respond");
+		expect(diagnostics).not.toEqual(expect.arrayContaining([expect.stringMatching(/conflict/i)]));
+	});
+
+	it("keeps a persona's restricted tool policy when MCP connects", async () => {
+		const { child } = await createChild({
+			server: true,
+			settings: { defaultTools: ["+codemode", "+tool_search"] },
+			toolPolicy: resolveChildToolPolicy({ kind: "persona", tools: ["read", "ask_user"] }),
+		});
+		expect(child.session.extensionRunner.getCommand("mcp")).toBeDefined();
+		await waitForTool(child, "mcp__canvas__paint");
+		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["read", "respond"]));
+		for (const name of ["codemode", "tool_search", "ask_user", "mcp__canvas__paint"]) {
+			expect(child.session.getActiveToolNames()).not.toContain(name);
+		}
+	}, 15_000);
+
+	it("keeps a fork's MCP allowlist when its server connects", async () => {
+		const { child } = await createChild({
+			server: true,
+			paintExposure: "direct",
+			fork: true,
+			toolPolicy: resolveChildToolPolicy({
+				kind: "fork",
+				parentActiveTools: ["read", "mcp__canvas__paint", "ask_user"],
+			}),
+		});
+		expect(child.session.extensionRunner.getCommand("mcp")).toBeDefined();
+		await waitForTool(child, "mcp__canvas__paint");
+		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["read", "respond", "mcp__canvas__paint"]));
+		for (const name of ["codemode", "tool_search", "ask_user", "mcp__canvas__locate"]) {
+			expect(child.session.getActiveToolNames()).not.toContain(name);
+		}
+	}, 15_000);
+});

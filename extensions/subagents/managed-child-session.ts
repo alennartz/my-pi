@@ -1,5 +1,5 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, createEventBus, resolveCliModel, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
+import { createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, createCodemodeExtension, createEventBus, createMcpExtension, createToolSearchExtension, resolveCliModel, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { AgentSession, AgentSessionEvent, AgentSessionRuntime, EventBusController, PromptOptions, ExtensionCommandContextActions, ExtensionError, LoadExtensionsResult, SessionStartEvent } from '@earendil-works/pi-coding-agent';
 import { formatAgentPath } from './agent-path.js';
 import type { AgentPath } from './agent-path.js';
@@ -462,7 +462,12 @@ export async function createManagedChildSession(
 			const resourceLoaderOptions = {
 				eventBus,
 				appendSystemPrompt,
-				extensionFactories: [{ name: "subagents-child", factory: createSubagentsExtension(config.scope) }],
+				extensionFactories: [
+					{ name: "subagents-child", factory: createSubagentsExtension(config.scope) },
+					{ name: "codemode", factory: createCodemodeExtension(), replaceable: true, builtin: true },
+					{ name: "tool-search", factory: createToolSearchExtension(), replaceable: true, builtin: true },
+					{ name: "mcp", factory: createMcpExtension(), replaceable: true, builtin: true },
+				],
 				extensionsOverride: createExtensionsOverride,
 				// `noSkills` (persona-declared set) or a non-empty list pins the exact
 				// skill set; an empty undeclared list leaves ordinary discovery intact.

@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { childAgentPath, formatAgentPath } from './agent-path.js';
 import type { AgentPath } from './agent-path.js';
@@ -18,6 +18,7 @@ const registry = {
 let tmpRoot: string | undefined;
 
 afterEach(() => {
+	vi.unstubAllEnvs();
 	if (tmpRoot) {fs.rmSync(tmpRoot, { recursive: true, force: true });}
 	tmpRoot = undefined;
 });
@@ -52,6 +53,7 @@ describe("ManagedChildSession lifecycle and legacy compatibility", () => {
 		const agentDir = path.join(tmpRoot, "agent");
 		fs.mkdirSync(cwd, { recursive: true });
 		fs.mkdirSync(agentDir, { recursive: true });
+		vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
 
 		// RPC children wrote ordinary pi JSONL session files. Seed one through the
 		// real SDK, then require the managed SDK path to reopen that exact file.
@@ -115,6 +117,7 @@ describe("ManagedChildSession lifecycle and legacy compatibility", () => {
 		const agentDir = path.join(tmpRoot, "agent");
 		fs.mkdirSync(path.join(cwd, ".pi", "extensions"), { recursive: true });
 		fs.mkdirSync(agentDir, { recursive: true });
+		vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
 		fs.writeFileSync(
 			path.join(cwd, ".pi", "extensions", "resume.ts"),
 			"export default function (pi) { pi.on(\"session_start\", async () => { pi.sendMessage({ customType: \"session-resumed\", content: \"[session resumed]\", display: false }, { triggerTurn: true }); }); }",

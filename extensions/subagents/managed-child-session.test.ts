@@ -203,6 +203,9 @@ vi.mock("@earendil-works/pi-coding-agent", () => ({
 	createAgentSessionServices: sdk.createAgentSessionServices,
 	createAgentSessionFromServices: sdk.createAgentSessionFromServices,
 	createAgentSessionRuntime: sdk.createAgentSessionRuntime,
+	createCodemodeExtension: () => () => {},
+	createToolSearchExtension: () => () => {},
+	createMcpExtension: () => () => {},
 	resolveCliModel: sdk.resolveCliModel,
 	SettingsManager: sdk.SettingsManager,
 	getAgentDir: sdk.getAgentDir,
@@ -352,7 +355,6 @@ describe("createManagedChildSession construction", () => {
 			additionalSkillPaths: ["/repo/skills/debugging/SKILL.md"],
 			appendSystemPrompt: ["You are a child session."],
 		});
-		expect(services.resourceLoaderOptions.extensionFactories).toHaveLength(1);
 		expect(services.resourceLoaderOptions.extensionsOverride).toEqual(expect.any(Function));
 
 		const sessionOptions = sdk.state.sessionArgs[0];
