@@ -909,7 +909,7 @@ export class SubagentManager {
 		// events remain authoritative for status while that continuation runs.
 		const streamingBehavior = "followUp" as const;
 		entry.pendingTerminalError = undefined;
-		const submission = node.session.submit(`Task: ${entry.task}`, streamingBehavior);
+		const submission = node.session.submit(entry.task, streamingBehavior);
 		void submission.catch((error: unknown) => {
 			// A rejected submit means the task never landed, but the session is
 			// still there: treat it as errored so a send can retry the prompt.

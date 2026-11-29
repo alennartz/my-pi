@@ -924,11 +924,11 @@ describe("settlement delivery across the pi seam", () => {
 		const directGate = deferred();
 		const nestedGate = deferred();
 		model.childScripts.set("worker", async ({ last }) => {
-			if (lastTextOf(last) === "Task: check the build") {
+			if (lastTextOf(last) === "check the build") {
 				await directGate.promise;
 				return calls(["subagent", { agents: [{ id: "worker", task: "inner check" }] }]);
 			}
-			if (lastTextOf(last) === "Task: inner check") {
+			if (lastTextOf(last) === "inner check") {
 				await nestedGate.promise;
 				return fauxAssistantMessage("nested answer");
 			}

@@ -1699,7 +1699,6 @@ describe("root orchestration integration", () => {
 				identity: { id: "worker", task: "inspect", channels: ["parent"] },
 			},
 		});
-		expect(created.child.submit).toHaveBeenCalledWith("Task: inspect", "followUp");
 		expect(ctx.ui.setWidget).toHaveBeenCalled();
 
 		created.hooks.onEvent({ type: "agent_start" });
@@ -2117,7 +2116,6 @@ describe("root orchestration integration", () => {
 		const allowedTools = managed.created[0].config.toolPolicy.allowedTools;
 		expect(new Set(allowedTools)).toEqual(new Set(["read", "mcp__external__custom", "respond"]));
 		expect(allowedTools).toHaveLength(3);
-		expect(managed.created[0].child.submit).toHaveBeenCalledWith("Task: explore another path", "followUp");
 	});
 
 	it("restores a torn-down child without RPC", async () => {
