@@ -109,7 +109,7 @@ function formatQuotaProgress(snapshot: UsageSnapshot, spend: number, now: number
 		return `pace unavailable${status} ${amounts}`;
 	}
 
-	const width = 20;
+	const width = 25;
 	const pace = proratedLine(snapshot, now) / snapshot.quota;
 	const usage = Math.max(0, Math.min(1, spend / snapshot.quota));
 	const color = usage < pace / 2 ? 94 : usage <= pace ? 92 : usage < (pace + 1) / 2 ? 93 : 91;

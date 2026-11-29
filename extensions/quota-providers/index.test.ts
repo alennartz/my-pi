@@ -121,11 +121,11 @@ describe("refreshStatusline", () => {
 		expect(hasColor(rawBar(line), ansiColor)).toBe(true);
 	});
 
-	it("places the pace marker and usage within a fixed-width bar", () => {
+	it("places the pace marker and usage within a 25-cell bar", () => {
 		const below = bar(status([snapshot(10)])!);
 		const above = bar(status([snapshot(75, { windowStart: now - 2 * day, windowEnd: now + 8 * day })])!);
 		const width = visibleWidth(below) - 1;
-		expect(width).toBeGreaterThan(0);
+		expect(width).toBe(25);
 		expect(visibleWidth(above) - 1).toBe(width);
 		for (const [display, pace, usage] of [[below, 0.4, 0.1], [above, 0.2, 0.75]] as const) {
 			expect(display.match(/│/g)).toHaveLength(1);
