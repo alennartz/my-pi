@@ -68,7 +68,7 @@ import { available } from "quota-custom";
 if (!getAgentDir() || !InMemoryModelsStore || !LegacyType || !Agent || !Text || !Type || !available) throw new Error("Pi runtime unavailable");
 export default { async getUsage() { return {
   snapshots: [{ limitId: "monthly", spend: 12, quota: 100, windowStart: Date.now() - 86400000, windowEnd: Date.now() + 86400000, asOf: Date.now() }],
-  modelLimitIds: {},
+  modelLimitIds: { standard: ["monthly"] },
 }; } };`);
 		const manifestPath = join(packageDir, "package.json");
 		const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
@@ -193,6 +193,7 @@ describe("quota attachments through the provider registry", () => {
 		await vi.waitFor(() => expect(existsSync(usagePath)).toBe(true), { timeout: 10_000 });
 		const usage = JSON.parse(readFileSync(usagePath, "utf8"));
 		expect(usage.snapshots[0]).toMatchObject({ limitId: "monthly", spend: 12, quota: 100 });
+		await vi.waitFor(() => expect(stripVTControlCharacters(ctx.ui.setStatus.mock.lastCall?.[1] ?? "")).toContain("$12/$100"));
 	});
 
 	it("applies cached global and scoped budgets to the right models", async () => {

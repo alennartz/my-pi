@@ -228,6 +228,11 @@ Malformed JSON and malformed attachments are skipped with warnings. Set
 stores state under
 `<agentDir>/cache/quota-providers/<provider-id>/`.
 
+Sessions in one process share one in-flight usage poll per provider and agent directory.
+A completed poll or assistant message updates every session footer showing that provider, including idle Pimote sessions.
+Headless subagents contribute spend without a footer. Each session uses its own model's limits.
+Bypass stays scoped to the agent tree. Separate pi processes still coordinate through the disk cache and ledger.
+
 The footer and `/quota` show the active model's limit with the least dollar
 headroom. The bar shows spend against the limit. `│` marks the spend expected
 at a steady pace through the reset. The bar color indicates the current spend:

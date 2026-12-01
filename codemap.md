@@ -249,9 +249,9 @@ applies quota decisions at the provider stream boundary. It does not discover
 models, manage provider tokens, register providers, or rewrite retry errors.
 
 **Responsibilities:** trusted package source discovery, attachment parsing and
-policy defaults, usage polling and atomic cache writes, ledger pruning and spend
-tracking, soft-cap and opt-in hard-cap enforcement, tree-scoped bypass, `/quota`
-command, and footer/status indicator
+policy defaults, one in-flight poll per provider cache per process, atomic cache
+writes, ledger pruning, local spend publication to active provider footers,
+soft-cap and opt-in hard-cap enforcement, tree-scoped bypass, and `/quota`
 
 **Dependencies:** Pi package metadata and complete-provider registration,
 Subagents' tree-scoped key/value store, and jiti for quota-source loading

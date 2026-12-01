@@ -23,7 +23,13 @@ import { loadQuotaAttachments } from "./lib/attachments.js";
 import { readBypass, writeBypass, resolveRequestStore } from "./lib/bypass.js";
 import { cachePaths, resolveAgentDir } from "./lib/config.js";
 import { decideBlock } from "./lib/enforce.js";
-import { appendLedgerEntry, readLedger } from "./lib/ledger.js";
+import {
+	readProviderUsage,
+	recordProviderCost,
+	refreshProviderUsage,
+	subscribeProviderUsage,
+} from "./lib/provider-usage.js";
+import type { ProviderUsage } from "./lib/provider-usage.js";
 import {
 	installQuotaStreamGuard,
 	isQuotaWrappedProvider,
@@ -33,7 +39,7 @@ import {
 	wrapProviderWithQuota,
 } from "./lib/provider-wrapper.js";
 import { applicableSnapshots, effectiveSpend, evaluateQuota, firstHitSnapshot, proratedLine } from "./lib/quota.js";
-import { modelLimitIdsFor, readUsageCache } from "./lib/usage-cache.js";
+import { modelLimitIdsFor } from "./lib/usage-cache.js";
 import { discoverQuotaSources } from "./lib/source-discovery.js";
 import type { CachePaths } from "./lib/config.js";
 import type { QuotaPolicy, QuotaSource, UsageSnapshot } from "./lib/types.js";
@@ -70,14 +76,14 @@ function evaluateProviderQuota(
 	modelId?: string,
 ): ReturnType<typeof decideBlock> | undefined {
 	if (!record.hasUsageSeam) {return undefined;}
-	const cached = readUsageCache(record.paths.usage);
-	if (!cached) {return undefined;}
+	const usage = readProviderUsage(record.paths);
+	if (!usage) {return undefined;}
+	const { cached, ledger } = usage;
 	const limitIds = modelLimitIdsFor(cached.modelLimitIds, modelId) ?? [];
 	const snapshots = applicableSnapshots(cached.snapshots, limitIds, now)
 		.sort((a, b) => a.windowEnd - b.windowEnd);
 	if (snapshots.length === 0) {return undefined;}
 
-	const ledger = readLedger(record.paths.ledger);
 	const bypassActive = record.policy.bypassAllowed && store ? readBypass(store) : false;
 	const decisions = snapshots.map((snapshot) => {
 		const decision = decideBlock({
@@ -129,12 +135,10 @@ function buildFooterLine(
 	now: number,
 	store: SessionTreeStore,
 	modelId?: string,
+	usage = readProviderUsage(record.paths),
 ): string | undefined {
-	if (!record.hasUsageSeam) {return undefined;}
-	const cached = readUsageCache(record.paths.usage);
-	if (!cached) {return undefined;}
-
-	const ledger = readLedger(record.paths.ledger);
+	if (!usage) {return undefined;}
+	const { cached, ledger } = usage;
 	const bypassActive = record.policy.bypassAllowed && readBypass(store);
 	const limitIds = modelLimitIdsFor(cached.modelLimitIds, modelId) ?? [];
 	const snapshot = firstHitSnapshot(cached.snapshots, limitIds, ledger, now);
@@ -155,10 +159,11 @@ function buildFooterLine(
 export function refreshStatusline(
 	record: ProviderRecord | null | undefined,
 	ctx: ExtensionContext,
+	usage?: ProviderUsage,
 ): void {
 	if (!ctx.hasUI || typeof ctx.ui?.setStatus !== "function") {return;}
 	const store = getOrCreateSessionTreeStore(ctx.sessionManager);
-	const line = record ? buildFooterLine(record, Date.now(), store, ctx.model?.id) : undefined;
+	const line = record ? buildFooterLine(record, Date.now(), store, ctx.model?.id, usage) : undefined;
 	ctx.ui.setStatus("quota-providers", line);
 }
 
@@ -219,9 +224,8 @@ async function loadQuotaSource(modulePath: string, aliases: Record<string, strin
 	return source as QuotaSource;
 }
 
-/** Fire-and-forget usage poll. */
-function spawnUsageRefresh(record: RecordWithRunner): void {
-	try {
+function spawnUsageRefresh(record: RecordWithRunner): Promise<void> {
+	return new Promise((resolve, reject) => {
 		const child = spawn(process.execPath, [
 			record.runnerPath,
 			"usage",
@@ -233,10 +237,15 @@ function spawnUsageRefresh(record: RecordWithRunner): void {
 			"--ledger", record.paths.ledger,
 			"--max-poll-seconds", String(record.policy.maxPollSeconds),
 		], { detached: true, stdio: "ignore" });
+		// A hung source must not hold the process-wide poll slot indefinitely.
+		const deadline = setTimeout(() => child.kill("SIGKILL"), 120_000).unref();
+		child.once("error", reject);
+		child.once("close", (code) => {
+			clearTimeout(deadline);
+			if (code === 0) {resolve();} else {reject(new Error(`quota runner exited with ${code}`));}
+		});
 		child.unref();
-	} catch {
-		// Usage polling is best effort. The cached snapshot remains authoritative.
-	}
+	});
 }
 
 // `runnerPath` is fixed for the extension lifetime. Keeping it on each record
@@ -287,12 +296,7 @@ function refreshHooks(): RefreshHooks {
 
 /** Poll when no usable cache exists, when it is old, or after a window reset. */
 function maybeRefreshUsage(record: RecordWithRunner): void {
-	const cached = readUsageCache(record.paths.usage);
-	const now = Date.now();
-	const windowEnded = cached?.snapshots.some((snapshot) => now >= snapshot.windowEnd) ?? false;
-	const age = cached ? (now - cached.writtenAt) / 1000 : Infinity;
-	if (!windowEnded && age < record.policy.maxPollSeconds) {return;}
-	spawnUsageRefresh(record);
+	void refreshProviderUsage(record.paths, record.policy.maxPollSeconds, () => spawnUsageRefresh(record));
 }
 
 export default async function quotaProvidersExtension(pi: ExtensionAPI): Promise<void> {
@@ -519,14 +523,31 @@ export default async function quotaProvidersExtension(pi: ExtensionAPI): Promise
 		}
 	}
 
+	const footerSubscriptions = new WeakMap<SessionIdentitySource, () => void>();
+
+	function stopWatchingFooter(ctx: ExtensionContext): void {
+		footerSubscriptions.get(ctx.sessionManager)?.();
+		footerSubscriptions.delete(ctx.sessionManager);
+	}
+
+	function selectFooter(record: RecordWithRunner | undefined, ctx: ExtensionContext): void {
+		stopWatchingFooter(ctx);
+		if (record) {
+			if (ctx.hasUI) {
+				const unsubscribe = subscribeProviderUsage(record.paths, usage => refreshStatusline(record, ctx, usage));
+				footerSubscriptions.set(ctx.sessionManager, unsubscribe);
+			}
+			maybeRefreshUsage(record);
+		}
+		refreshStatusline(record, ctx);
+	}
+
 	pi.on("session_start", async (_event, ctx) => {
 		await initializeSources(ctx);
 		bindTreeStore(ctx, true);
 		restoreStaleProviders(ctx.modelRegistry);
 		attachProviders(ctx.modelRegistry);
-		const record = providerIdToRecord.get(ctx.model?.provider ?? "");
-		if (record) {maybeRefreshUsage(record);}
-		refreshStatusline(record, ctx);
+		selectFooter(providerIdToRecord.get(ctx.model?.provider ?? ""), ctx);
 	});
 
 	pi.on("agent_start", (_event, ctx) => {
@@ -539,6 +560,7 @@ export default async function quotaProvidersExtension(pi: ExtensionAPI): Promise
 	});
 
 	pi.on("session_shutdown", (_event, ctx) => {
+		stopWatchingFooter(ctx);
 		const sessionId = sessionIdOf(ctx.sessionManager);
 		if (!sessionId) {return;}
 		const store = boundStores.get(sessionId);
@@ -552,31 +574,16 @@ export default async function quotaProvidersExtension(pi: ExtensionAPI): Promise
 
 	pi.on("model_select", (event, ctx) => {
 		attachProviders(ctx.modelRegistry);
-		const record = providerIdToRecord.get(event.model.provider ?? "");
-		if (record) {maybeRefreshUsage(record);}
-		refreshStatusline(record, ctx);
+		selectFooter(providerIdToRecord.get(event.model.provider ?? ""), ctx);
 	});
 
-	pi.on("message_end", (event, ctx) => {
+	pi.on("message_end", (event) => {
 		if (event.message.role !== "assistant") {return;}
 		const record = providerIdToRecord.get(event.message.provider ?? "");
 		if (!record) {return;}
 
-		const cached = readUsageCache(record.paths.usage);
-		const quotaLimitIds = cached
-			? modelLimitIdsFor(cached.modelLimitIds, event.message.model)
-			: undefined;
-		appendLedgerEntry(
-			record.paths.ledger,
-			{
-				timestamp: event.message.timestamp,
-				cost: event.message.usage?.cost?.total ?? 0,
-				...(quotaLimitIds ? { quotaLimitIds } : undefined),
-			},
-			`${record.paths.ledger}.lock`,
-		);
+		recordProviderCost(record.paths, event.message.model, event.message.timestamp, event.message.usage?.cost?.total ?? 0);
 		maybeRefreshUsage(record);
-		refreshStatusline(providerIdToRecord.get(ctx.model?.provider ?? ""), ctx);
 	});
 
 	pi.on("input", (_event, ctx) => {

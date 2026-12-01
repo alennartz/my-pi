@@ -1,6 +1,7 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { InMemoryModelsStore } from "@earendil-works/pi-ai";
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -74,7 +75,7 @@ function extensionApi(registry: ModelRegistry) {
 	};
 }
 
-function configureQuota(dir: string): void {
+function configureQuota(dir: string, spend = 10): void {
 	registerFakeQuotaPackage(dir, ["genetec", "llmgateway"]);
 	writeFileSync(join(dir, "quota-providers.json"), JSON.stringify({ providers: {
 		genetec: { maxPollSeconds: 3600, enforceHardCap: true },
@@ -88,18 +89,18 @@ function configureQuota(dir: string): void {
 		writeFileSync(join(cacheDir, "usage.json"), JSON.stringify({
 			writtenAt: now,
 			snapshots: [{
-				spend: 10,
+				spend,
 				quota: 10,
 				windowStart: now - 86_400_000,
 				windowEnd: now + 86_400_000,
-				asOf: now,
+				asOf: now - 1,
 			}],
 			modelLimitIds: {},
 		}));
 	}
 }
 
-async function createQuotaSession(registry: ModelRegistry, id: string, dir: string) {
+async function createQuotaSession(registry: ModelRegistry, id: string, dir: string, hasUI = false) {
 	vi.stubEnv("PI_CODING_AGENT_DIR", dir);
 	const { pi, events } = extensionApi(registry);
 	await quotaExtension(pi as any);
@@ -108,7 +109,7 @@ async function createQuotaSession(registry: ModelRegistry, id: string, dir: stri
 		isProjectTrusted: () => true,
 		modelRegistry: registry,
 		sessionManager: { getSessionId: () => id },
-		hasUI: false,
+		hasUI,
 		ui: { notify: vi.fn(), setStatus: vi.fn() },
 		model: chatModel("gen-model", "genetec"),
 	};
@@ -134,6 +135,42 @@ afterEach(async () => {
 });
 
 describe("quota provider lifecycle on a shared runtime", () => {
+	it("shares spend across a headless child and independent sessions, including idle footers", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "quota-shared-spend-"));
+		tempDirs.push(dir);
+		configureQuota(dir, 0);
+		const open = async (id: string, hasUI: boolean) => {
+			const runtime = await ModelRuntime.create({
+				modelsPath: null, authPath: join(dir, "auth.json"), modelsStore: new InMemoryModelsStore(), refreshOnCreate: false,
+			});
+			const registry = new ModelRegistry(runtime);
+			registry.registerProvider(genetecProvider(id));
+			return createQuotaSession(registry, id, dir, hasUI);
+		};
+		const child = await open("child", false);
+		const root = await open("root", true);
+		const peer = await open("peer", true);
+		const recordCost = (session: typeof root, cost: number) => session.events.get("message_end")!({
+			message: { role: "assistant", provider: "genetec", model: "gen-model", timestamp: Date.now(), usage: { cost: { total: cost } } },
+		}, session.ctx);
+		const footer = (session: typeof root) => stripVTControlCharacters(session.ctx.ui.setStatus.mock.lastCall?.[1] ?? "");
+
+		await recordCost(child, 3);
+		expect(footer(root)).toContain("$3/$10");
+		expect(footer(peer)).toContain("$3/$10");
+		await peer.shutdown();
+		const closedFooter = footer(peer);
+		await recordCost(root, 7);
+		expect(footer(peer)).toBe(closedFooter);
+		expect(footer(root)).toContain("$10/$10");
+		expect(() => child.ctx.modelRegistry.getProvider("genetec")!.streamSimple(child.ctx.model, { messages: [] })).toThrow(/quota/i);
+
+		root.ctx.model = chatModel("gateway-model", "llmgateway");
+		await root.events.get("model_select")!({ model: root.ctx.model }, root.ctx);
+		await recordCost(child, 1);
+		expect(footer(root)).toContain("$0/$10");
+	});
+
 	it("keeps shared providers and their quota checks after an adopting session shuts down", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "quota-shared-runtime-"));
 		tempDirs.push(dir);
