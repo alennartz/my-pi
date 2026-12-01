@@ -29,27 +29,32 @@ Give each agent one coherent, independently verifiable deliverable. For a defaul
 - **Scope** — files, artifacts, and boundaries.
 - **Output** — the result format and completion evidence.
 
+Quote task-relevant user instructions verbatim, including requirements and constraints. State the worker's remit and label parent-only instructions. Omit unrelated content and secrets. If the original wording is unavailable, say so and cite the best available source.
+
 Point at an existing plan, specification, or review instead of copying it into the task string. Choose a unit large enough to require multiple tool calls and small enough to verify without another agent's full reasoning. Do not give one agent unrelated deliverables.
 
-**Complete when:** every task brief names its identity, mission, scope, and output.
+**Complete when:** every brief names its identity, mission, scope, and output, and preserves relevant user wording or identifies its absence.
 
 ## 3. Select the smallest topology
 
-Match the dependency shape to one pattern:
+Match each phase's dependency shape to one pattern:
 
 | Work shape | Pattern |
 | --- | --- |
-| Independent tasks | Fan-out / fan-in |
+| Independent tasks or review lenses | Fan-out / fan-in |
 | Ordered handoff | Pipeline |
 | Lateral consultation | Collaborative team |
 | Simultaneous opinions from idle agents | Scatter-gather |
 | Repeated requests to the same specialists | Persistent specialists |
 | Produce, review, revise | Iterative refinement |
+| Build, then verify independently | Builder–verifier |
+| Competing candidates with a shared evaluation | Best of N |
+| Diverse models propose and critique a decision | Model council |
 | Opposing positions | Adversarial debate |
 
-After selecting a shape, read only that shape's section in [PATTERNS.md](PATTERNS.md) before spawning.
+After selecting a shape, read its section in [PATTERNS.md](PATTERNS.md) before spawning. For multi-phase work, pass each phase's accepted artifact and evidence to the next. A larger task can combine a model council, implementation, independent verification, and specialist review. Include only phases justified by the task.
 
-**Complete when:** one pattern explains every dependency between the agents.
+**Complete when:** one pattern explains every dependency between the agents in each phase.
 
 ## 4. Design the group
 

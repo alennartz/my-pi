@@ -8,6 +8,8 @@ Read the section that matches the selected work shape. Each section defines the 
 
 **Topology:** spawn one agent per task. Use no peer channels.
 
+For specialist review, give each reviewer the same artifact and requirements but a distinct review lens. Ask for findings, supporting evidence, and unchecked areas. The parent deduplicates findings and resolves or surfaces disagreements.
+
 **Completion:** the parent receives one result from every task, then performs the synthesis.
 
 ## Pipeline
@@ -49,6 +51,30 @@ Read the section that matches the selected work shape. Each section defines the 
 **Topology:** use a parent-driven loop when the parent should mediate each round. Use mutual producer and reviewer channels when the agents can exchange drafts directly.
 
 **Completion:** stop after the reviewer accepts the result or the parent resolves the remaining findings. Return the accepted artifact, not an intermediate draft.
+
+## Builder–Verifier
+
+**Use when:** a separate, independent check justifies its cost.
+
+**Topology:** the parent or a worker builds the artifact. When it is ready, spawn a fresh verifier with `subagent`. Give the verifier the original requirements, artifact, scope, and relevant checks. Ask it to inspect and check the work independently. Require evidence, findings, and unchecked areas.
+
+**Completion:** the verifier checks any revisions. The parent resolves the findings or surfaces those that remain unresolved.
+
+## Best of N
+
+**Use when:** a bounded task benefits from competition and supports a meaningful deterministic automated evaluation. The expected benefit must justify duplicate work.
+
+**Topology:** before spawning, choose the candidate count and budget. Define the common starting state, fixed evaluator, pass criteria, selection rule, and tie-breaker. Give each agent the same task. If candidates edit files, isolate them in worktrees or equivalent copies of the same starting state. Include needed user changes. A separate `cwd` alone is not isolation. Keep a trusted evaluator outside the candidate workspaces. Verify it is unchanged, then run it against each candidate.
+
+**Completion:** evaluate every candidate with the same checks. Select among passing candidates using the stated criteria or report a tie. Integrate any winner without overwriting unrelated work. Passing tests are a gate, not proof of correctness. If none pass, report that no candidate won.
+
+## Model Council
+
+**Use when:** a consequential decision benefits from independent proposals by different model families.
+
+**Topology:** select concrete models from different families, accounting for persona pins and session-wide model overrides. Confirm the resolved models span different families. Give each model the same requirements and collect its proposal before sharing the others. Then ask each to critique the other proposals and rank all options with reasons. If model diversity is unavailable, disclose the limitation and choose another topology or ask the user.
+
+**Completion:** synthesize the evidence, trade-offs, rankings, and unresolved disagreements. A vote is input, not proof. Leave decisions that require user judgment to the user.
 
 ## Adversarial Debate
 
