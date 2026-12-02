@@ -17,9 +17,13 @@ printf '%s\n' \
   "HostKey $fixture/host" "AuthorizedKeysFile $fixture/client.pub" \
   'StrictModes no' 'UsePAM no' 'PasswordAuthentication no' \
   'KbdInteractiveAuthentication no' 'PermitUserRC no' "AllowUsers $(id -un)" > "$fixture/sshd.conf"
+mkdir "$fixture/bin"
+ln -s "$(command -v env)" "$fixture/bin/env"
 printf '%s\n' \
-  'Host pi-ssh-test' '  HostName localhost' "  User $(id -un)" '  HostKeyAlias pi-ssh-test' \
+  'Host pi-ssh-test-no-bash' \
+  "  ProxyCommand \"$sshd\" -i -f \"$fixture/sshd.conf\" -o SetEnv=PATH=$fixture/bin" \
+  'Host pi-ssh-test pi-ssh-test-no-bash' '  HostName localhost' "  User $(id -un)" '  HostKeyAlias pi-ssh-test' \
   "  UserKnownHostsFile $fixture/known_hosts" "  IdentityFile $fixture/client" '  IdentitiesOnly yes' \
   "  ProxyCommand \"$sshd\" -i -f \"$fixture/sshd.conf\"" > "$fixture/ssh.conf"
 
-PI_SSH_TEST_CONFIG="$fixture/ssh.conf" npm exec -- vitest run extensions/ssh-tools/index.test.ts
+PI_SSH_TEST_CONFIG="$fixture/ssh.conf" PI_SSH_TEST_BASH="$BASH" npm exec -- vitest run extensions/ssh-tools/index.test.ts

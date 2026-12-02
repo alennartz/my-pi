@@ -34,7 +34,7 @@ extension says so.
 | Model prompt overlays | `AGENTS.<model>.md` files | `models` front matter and Markdown body |
 | Subagent definitions | `~/.pi/agent/agents`, `.pi/agents`, package `pi.agents` | `name`, `description`, `icon`, `invocation`, `tools`, `model`, `skills`, body |
 | Web tools | Environment and cache location | `BRAVE_API_KEY`, `PI_CODING_AGENT_DIR` |
-| SSH tools | OpenSSH configuration | Host alias, verified host key, non-interactive credentials |
+| SSH tools | OpenSSH configuration and `ssh_open` | Host alias, base directory, Bash path |
 | Prompt template creator | `/nprompt <name>` | Project-local `.pi/prompts/<name>.md` |
 
 The remaining extensions have no configuration file. They expose behavior or
@@ -479,6 +479,12 @@ config alias. The base directory defaults to the remote login directory.
 The extension requires a Unix OpenSSH client, verified host keys,
 non-interactive credentials, and Bash 4.4 or later on the remote host.
 It does not install or run Pi there.
+
+By default, the SSH tools find `bash` on the remote `PATH`. To use a specific
+executable for both shell commands and file operations, pass its absolute
+remote path as `bashPath`, for example
+`{"target":"mac","bashPath":"/opt/homebrew/bin/bash"}`. OpenSSH's
+`RemoteCommand` does not select the executable for these tools.
 
 Use `tool_search` to load `ssh_bash`, `ssh_read`, `ssh_edit`, `ssh_write`,
 and `ssh_close`, or call them from codemode. Await each call before making

@@ -83,6 +83,7 @@ export function registerSshTools(pi: Pick<ExtensionAPI, "registerTool" | "on">, 
 		parameters: Type.Object({
 			target: Type.String({ minLength: 1, maxLength: 255, description: "SSH config alias or hostname, optionally prefixed by user@." }),
 			cwd: Type.Optional(Type.String({ description: "Remote base directory. Defaults to the remote login directory." })),
+			bashPath: Type.Optional(Type.String({ description: "Remote absolute path to Bash 4.4 or later. Defaults to bash on the remote PATH." })),
 		}),
 		async execute(_id, request, signal) {
 			const { target, connection } = await session.open(request, signal);

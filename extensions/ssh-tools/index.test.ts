@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -105,6 +105,12 @@ describe("SSH tool contract", () => {
 		await expect(call("ssh_bash", { command: "pwd" })).rejects.toThrow(/ssh_open/);
 	});
 
+	it.each(["bin/bash", "/opt/bash\0ignored"])("rejects an invalid Bash path %j", async (bashPath) => {
+		const { call } = bindTools(async () => fakeConnection());
+		await expect(call("ssh_open", { target: "server", bashPath })).rejects.toThrow(/bashPath/);
+		await expect(call("ssh_bash", { command: "pwd" })).rejects.toThrow(/ssh_open/);
+	});
+
 	it("does not inherit a binding across Pi sessions and discards a dropped connection", async () => {
 		const transport = fakeConnection();
 		const first = bindTools(async () => transport);
@@ -177,6 +183,7 @@ describe("SSH tool contract", () => {
 });
 
 const testConfig = process.env.PI_SSH_TEST_CONFIG;
+const testBash = process.env.PI_SSH_TEST_BASH;
 
 async function withServer(run: (tools: ReturnType<typeof bindTools>, cwd: string) => Promise<void>) {
 	const cwd = await mkdtemp(join(tmpdir(), "pi-ssh-test-"));
@@ -194,6 +201,25 @@ async function withServer(run: (tools: ReturnType<typeof bindTools>, cwd: string
 }
 
 describe.skipIf(!testConfig)("OpenSSH tool contract (isolated SSH server on this machine)", () => {
+	it.skipIf(!testBash)("uses the explicit Bash on a remote host with no Bash on PATH", async () => {
+		const cwd = await mkdtemp(join(tmpdir(), "pi-ssh-test-"));
+		const bashPath = join(cwd, "test Bash's path=explicit");
+		const { call, shutdown } = bindTools((request, signal) => connectOpenSsh(request, signal, testConfig));
+		const target = "pi-ssh-test-no-bash";
+		try {
+			await symlink(testBash!, bashPath);
+			await expect(call("ssh_open", { target, cwd })).rejects.toThrow(/Could not start remote Bash/);
+			await call("ssh_open", { target, cwd, bashPath });
+			const result = await call("ssh_bash", { command: 'printf "%s" "$BASH"' });
+			expect(result.structuredContent).toMatchObject({ output: bashPath, exit_code: 0 });
+			await call("ssh_write", { path: "app.conf", content: "mode=new" });
+			expect(text(await call("ssh_read", { path: "app.conf" }))).toContain("mode=new");
+		} finally {
+			shutdown();
+			await rm(cwd, { recursive: true, force: true });
+		}
+	});
+
 	it("keeps Bash state without moving the base for file tools", async () => {
 		await withServer(async ({ call }, cwd) => {
 			await mkdir(join(cwd, "other"));

@@ -21,7 +21,7 @@ const EMPTY = Buffer.alloc(0);
 
 const BASH_DRIVER = `
 if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
-	builtin printf '%s\\n' 'Remote Bash 4.4 or later is required.' >&2
+	builtin printf '%s\\n' 'Remote Bash 4.4 or later is required. Use bashPath in ssh_open to select a different Bash.' >&2
 	exit 1
 fi
 __pi_ssh_home=$(builtin cd -P -- "$HOME" && builtin printf '%s.' "$PWD") || exit 1
@@ -70,10 +70,11 @@ function quote(value: string): string {
 	return `'${value.replaceAll("'", String.raw`'\''`)}'`;
 }
 
-function remoteBash(script: string, id: string, path: string): string {
+function remoteBash(bashPath: string | undefined, script: string, id: string, path: string): string {
+	const launch = bashPath ? `BASH_ENV= exec ${quote(bashPath)}` : "exec env BASH_ENV= bash";
 	const bytes = Buffer.from(path).toString("hex").replaceAll(/../g, String.raw`\x$&`);
 	const decode = 'builtin printf -v __pi_ssh_path %b "$2"\nbuiltin set -- "$1" "$__pi_ssh_path"\n';
-	return `exec env BASH_ENV= bash --noprofile --norc -c ${quote(decode + script)} pi-ssh ${id} ${quote(bytes)}`;
+	return `${launch} --noprofile --norc -c ${quote(decode + script)} pi-ssh ${id} ${quote(bytes)}`;
 }
 
 export function bashTimeoutSeconds(timeout?: number): number {
@@ -258,14 +259,16 @@ class OpenSshConnection implements SshConnection {
 	readonly #master: SshProcess;
 	readonly #directory: string;
 	readonly #socket: string;
+	readonly #bashPath: string | undefined;
 	readonly #lifetime = new AbortController();
 	#cwd = "";
 	#home = "";
 
-	constructor(directory: string, master: SshProcess) {
+	constructor(directory: string, master: SshProcess, bashPath?: string) {
 		this.#directory = directory;
 		this.#socket = join(directory, "c");
 		this.#master = master;
+		this.#bashPath = bashPath;
 		void master.exited.then((exit) => this.#invalidate(master.failure("SSH shell closed", exit)));
 	}
 
@@ -393,7 +396,7 @@ class OpenSshConnection implements SshConnection {
 		const active = AbortSignal.any([signal, this.closed, timer]);
 		active.throwIfAborted();
 		const id = token();
-		const command = remoteBash(`builtin printf '\\000%s\\000' "$1"\nshift\n${script}`, id, path);
+		const command = remoteBash(this.#bashPath, `builtin printf '\\000%s\\000' "$1"\nshift\n${script}`, id, path);
 		const process = new SshProcess([...this.#slaveOptions(), "--", "pi-ssh-master", command]);
 		const stop = () => process.stop();
 		active.addEventListener("abort", stop, { once: true });
@@ -430,6 +433,7 @@ export async function connectOpenSsh(request: OpenRequest, signal: AbortSignal, 
 	if (process.platform === "win32") {throw new Error("The SSH tools require a Unix OpenSSH client.");}
 	signal.throwIfAborted();
 	const directory = mkdtempSync(join(tmpdir(), "pi-ssh-"));
+	const { bashPath } = request;
 	const id = token();
 	const args = [
 		...(configFile ? ["-F", configFile] : []),
@@ -438,11 +442,11 @@ export async function connectOpenSsh(request: OpenRequest, signal: AbortSignal, 
 		"-oForwardAgent=no", "-oForwardX11=no",
 		"-oClearAllForwardings=yes", "-oPermitLocalCommand=no", "-oRemoteCommand=none", "-oSessionType=default",
 		"-oForkAfterAuthentication=no", "-oStdinNull=no", "-oServerAliveInterval=15", "-oServerAliveCountMax=2",
-		"--", request.target, remoteBash(BASH_DRIVER, id, request.cwd ?? ""),
+		"--", request.target, remoteBash(bashPath, BASH_DRIVER, id, request.cwd ?? ""),
 	];
 	let connection: OpenSshConnection | undefined;
 	try {
-		connection = new OpenSshConnection(directory, new SshProcess(args));
+		connection = new OpenSshConnection(directory, new SshProcess(args), bashPath);
 		await connection.initialize(id, signal);
 		return connection;
 	} catch (error) {

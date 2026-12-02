@@ -3,6 +3,7 @@ import type { BashOperations, EditOperations, ReadOperations, WriteOperations } 
 export interface OpenRequest {
 	target: string;
 	cwd?: string;
+	bashPath?: string;
 }
 
 type BashOptions = Pick<Parameters<BashOperations["exec"]>[2], "signal" | "timeout" | "onData">;
@@ -55,6 +56,9 @@ export class SshSession {
 				throw new Error("Invalid SSH target. Use an SSH config alias or hostname, optionally prefixed by user@.");
 			}
 			if (request.cwd?.includes("\0")) {throw new Error("The SSH base directory cannot contain NUL.");}
+			if (request.bashPath && (!request.bashPath.startsWith("/") || request.bashPath.includes("\0"))) {
+				throw new Error("bashPath must be an absolute remote path without NUL.");
+			}
 			const active = this.#activeSignal(signal);
 			active.throwIfAborted();
 			const connection = await this.#connect(request, active);
