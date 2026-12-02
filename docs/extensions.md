@@ -532,7 +532,7 @@ than files:
   are limited to 200 characters. A mismatched oldName fails without revealing
   the current name, so a manual rename stands. The tool requires a UI context.
 - `print-prompt`: use `/sysprompt` to inspect the last rendered system prompt.
-- `ask-user`: root sessions with a UI context use `ask_user`.
+- `ask-user`: root sessions with a UI context use `ask_user`. In Pimote, choose an answer, add a note to a choice, or select **Other…** to write your own.
 - `user-edit`: use `user_edit` to open the built-in editor. The tool requires a UI context.
 - `new-prompt`: use `/nprompt <name>` to create or edit `.pi/prompts/<name>.md` in the built-in editor. New files open with a compact scaffold that demonstrates prompt-template front matter and argument substitutions. Save, then run `/reload` to load the template as `/<name>`.
 

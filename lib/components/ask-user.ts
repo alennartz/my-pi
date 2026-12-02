@@ -1,4 +1,4 @@
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, ExtensionUIDialogOptions } from "@earendil-works/pi-coding-agent";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Input, matchesKey, Key, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Component, Focusable, TUI } from "@earendil-works/pi-tui";
@@ -241,7 +241,7 @@ export async function showAskUser(
 	ctx: ExtensionContext,
 	title: string,
 	options: AskUserOption[],
-): Promise<AskUserResult | undefined> {
+): Promise<AskUserResult | string | undefined> {
 	if (options.length === 0) {
 		throw new Error("showAskUser: options must not be empty");
 	}
@@ -294,15 +294,6 @@ export async function showAskUser(
 		return label;
 	});
 
-	const selected = await ctx.ui.select(title, selectLabels);
-	if (selected === undefined) {return undefined;}
-
-	const selectedIndex = selectLabels.indexOf(selected);
-	if (selectedIndex === -1) {return undefined;}
-
-	return {
-		index: selectedIndex,
-		label: options[selectedIndex].label,
-		// Annotations not available in fallback mode
-	};
+	const selectOptions: ExtensionUIDialogOptions & { allowCustomAnswer: boolean } = { allowCustomAnswer: true };
+	return ctx.ui.select(title, selectLabels, selectOptions);
 }

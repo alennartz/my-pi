@@ -15,8 +15,8 @@ function registerAskUser(pi: ExtensionAPI) {
 		label: "Ask User",
 		exposure: "model-only",
 		description:
-			"Show a single-select list of 1 to 9 options, each with an optional description. Returns the chosen label, its option number, and any annotation. Returns a cancelled result if the user dismisses the list. Title must be 160 characters or less.",
-		promptSnippet: "Ask the user to choose one option from up to 9.",
+			"Show 1 to 9 suggested answers with optional descriptions. Returns answer text, a terminal selection with its option number and any note, or a cancelled result. Title must be 160 characters or less.",
+		promptSnippet: "Ask the user a question with suggested answers.",
 		promptGuidelines: ["Always prefer ask_user over asking a question in plain prose."],
 		parameters: Type.Object({
 			title: Type.String({ description: "The prompt or question to display" }),
@@ -45,6 +45,13 @@ function registerAskUser(pi: ExtensionAPI) {
 				return {
 					content: [{ type: "text" as const, text: "User cancelled the selection." }],
 					details: { cancelled: true },
+				};
+			}
+
+			if (typeof result === "string") {
+				return {
+					content: [{ type: "text" as const, text: result }],
+					details: { answer: result },
 				};
 			}
 

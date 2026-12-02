@@ -37,8 +37,8 @@ describe("showAskUser", () => {
 
 	it("resolves the selection result from the custom component", async () => {
 		const custom = vi.fn().mockResolvedValue({ index: 1, label: "beta", annotation: "note" });
-		const ctx = makeCtx({ custom });
 		const select = vi.fn();
+		const ctx = makeCtx({ custom, select });
 
 		const result = await showAskUser(ctx, "pick one", options);
 
@@ -59,13 +59,13 @@ describe("showAskUser", () => {
 
 	it("falls back to ctx.ui.select when custom components are unavailable", async () => {
 		const custom = vi.fn().mockResolvedValue(undefined);
-		const select = vi.fn().mockResolvedValue("2. beta — second");
+		const select = vi.fn().mockResolvedValue("Not on the list");
 		const ctx = makeCtx({ custom, select });
 
 		const result = await showAskUser(ctx, "pick one", options);
 
-		expect(select).toHaveBeenCalledWith("pick one", ["1. alpha", "2. beta — second"]);
-		expect(result).toEqual({ index: 1, label: "beta" });
+		expect(select).toHaveBeenCalledWith("pick one", ["1. alpha", "2. beta — second"], expect.objectContaining({ allowCustomAnswer: true }));
+		expect(result).toBe("Not on the list");
 	});
 
 	it("returns undefined when the fallback select is dismissed", async () => {

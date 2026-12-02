@@ -36,14 +36,19 @@ describe("ask_user tool", () => {
 		expect(result.content[0].text).toContain("Annotation: Done");
 	});
 
-	it("uses the selector when custom UI is unavailable", async () => {
+	it.each([
+		"2. Stop — End the task",
+		"2. Stop — End the task\nAnnotation: Archive the draft first.",
+		"  Pause and ask again tomorrow.\nKeep the draft.  ",
+	])("passes the selector answer through unchanged: %j", async (answer) => {
 		const tool = setup();
 		const ctx = {
 			hasUI: true,
-			ui: { custom: vi.fn().mockResolvedValue(undefined), select: vi.fn().mockResolvedValue("2. Stop — End the task") },
+			ui: { custom: vi.fn().mockResolvedValue(undefined), select: vi.fn().mockResolvedValue(answer) },
 		};
 		const result = await tool.execute("call-1", params, undefined, undefined, ctx);
-		expect(result.details).toEqual({ label: "Stop", index: 1 });
+		expect(result.content[0].text).toBe(answer);
+		expect(result.details.answer).toBe(answer);
 	});
 
 	it("returns cancellation when the user dismisses the prompt", async () => {

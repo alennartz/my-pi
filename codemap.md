@@ -297,7 +297,7 @@ Model-facing result/truncation helpers shared by every local tool.
 
 Extension providing the root-session `ask_user` LLM tool and reusable `showAskUser` TUI helper — a keyboard-driven single-choice dialog with inline annotation support; child sessions are prevented from invoking it by Subagents' normalized SDK tool policy.
 
-**Responsibilities:** ask_user tool registration when `ctx.hasUI`, interactive option-list TUI component, selection and annotation flow, result `details` ({label, index, annotation} or {cancelled}) for rendering; no `outputSchema` — model-only exposure means codemode scripts can never call it
+**Responsibilities:** Register `ask_user` when `ctx.hasUI`. Return the terminal choice and note, the fallback `ctx.ui.select()` answer as text, or cancellation. The tool is model-only.
 
 **Dependencies:** Subagents (child tool policy excludes `ask_user`)
 
