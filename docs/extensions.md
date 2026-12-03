@@ -528,6 +528,11 @@ than files:
   original parents. If a direct teardown report does not reach the transcript
   before restart, the owning parent receives its pending results as a notice.
 
+  Subagent usage requires Pi 1.8.0 or later. Pi adds child and descendant
+  usage to the parent’s footer and `/session` totals after model responses.
+  Teardown does not add a second charge. Resume does not replay past usage.
+  Provider quota accounting stays separate.
+
   Pimote displays cards from native Pi tool calls, results, and custom messages.
   Live and saved transcripts use the same presenters. The presenters read
   older saved cards without rewriting session files. The TUI dashboard and

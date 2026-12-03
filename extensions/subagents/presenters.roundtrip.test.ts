@@ -853,6 +853,63 @@ describe("subagent presenters round trip", () => {
 	});
 });
 
+function assistantTokens(entries: SessionEntry[]): number {
+	return entries.reduce((total, entry) => {
+		return entry.type === "message" && entry.message.role === "assistant"
+			? total + entry.message.usage.totalTokens : total;
+	}, 0);
+}
+
+function childTokensBilledTo(root: RootHarness): number {
+	return root.session.getSessionStats().tokens.total - assistantTokens(root.session.sessionManager.getEntries());
+}
+
+it("adds nested usage to live Pi totals before teardown and preserves it on resume", async () => {
+	const first = await start();
+	const nextResponse = deferred();
+	const childTokens = (id: string): number => {
+		const file = first.children.get(id)?.session.sessionFile;
+		return file && fs.existsSync(file) ? assistantTokens(SessionManager.open(file).getEntries()) : 0;
+	};
+	model.childScripts.set("worker", async ({ last }) => {
+		if (last.role === "user" && lastTextOf(last) === "check the build") {
+			return calls(["subagent", { agents: [{ id: "grand", task: "check one detail" }] }]);
+		}
+		if (last.role === "toolResult" && last.toolName === "subagent") {await nextResponse.promise;}
+		return fauxAssistantMessage("worker done");
+	});
+	model.steps.set("spawn", SPAWN_WORKER);
+	try {
+		await first.step("spawn");
+		await vi.waitFor(() => {
+			expect(childTokens("worker/grand")).toBeGreaterThan(0);
+			expect(childTokensBilledTo(first)).toBe(childTokens("worker") + childTokens("worker/grand"));
+		});
+		expect(first.children.get("worker")?.session.isStreaming).toBe(true);
+		expect(first.session.sessionManager.getEntries()).toContainEqual(expect.objectContaining({
+			type: "usage", provider: "faux", model: "faux-1",
+		}));
+	} finally {
+		nextResponse.resolve();
+	}
+	await first.quiesce();
+	const charged = childTokens("worker") + childTokens("worker/grand");
+	const sessionFile = first.session.sessionFile!;
+	await first.dispose();
+	harness = undefined;
+
+	const root = await RootHarness.open(workspace, model, SessionManager.open(sessionFile, workspace.sessionDir), "resume");
+	harness = root;
+	await root.quiesce();
+	expect(childTokensBilledTo(root)).toBe(charged);
+
+	model.steps.set("remove", () => calls(["teardown", { agent: "worker" }]));
+	await root.step("remove");
+	await root.quiesce();
+	expect(root.provider.snapshot().nodes).toEqual([]);
+	expect(childTokensBilledTo(root)).toBe(charged);
+});
+
 describe("settlement delivery across the pi seam", () => {
 	it("delivers a released answer once, also after the parent session restores", async () => {
 		const root = await start();

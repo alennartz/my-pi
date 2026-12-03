@@ -368,6 +368,7 @@ export class AgentSessionRegistry {
 				this.stagedSnapshots.set(pathKey, structuralSnapshot);
 				const decoratedHooks: ChildSessionHooks = {
 					onEvent: request.hooks.onEvent.bind(request.hooks),
+					onUsage: request.hooks.onUsage?.bind(request.hooks),
 					onDiagnostic: request.hooks.onDiagnostic?.bind(request.hooks),
 					getCapabilities: request.hooks.getCapabilities?.bind(request.hooks),
 					onShutdownRequested: request.hooks.onShutdownRequested.bind(request.hooks),

@@ -7,7 +7,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { resolveChildToolPolicy } from "./child-tool-policy.js";
 import { SubagentControlPort } from "./control-port.js";
 import { createManagedChildSession } from "./managed-child-session.js";
-import type { ChildSessionConfig, ManagedChildSession } from "./managed-child-session.js";
+import type { ChildSessionConfig, ChildSessionHooks, ManagedChildSession } from "./managed-child-session.js";
 import type { MessagePort } from "./message-router.js";
 import { RunningToolProgress } from "./tool-progress.js";
 
@@ -44,6 +44,7 @@ type Options = {
 	settings?: Record<string, unknown>;
 	toolPolicy?: ChildSessionConfig["toolPolicy"];
 	fork?: boolean;
+	onUsage?: ChildSessionHooks["onUsage"];
 };
 
 async function createChild(options: Options = {}) {
@@ -112,6 +113,7 @@ async function createChild(options: Options = {}) {
 	const diagnostics: string[] = [];
 	const child = await createManagedChildSession(config, { agentDir }, {
 		onEvent: () => {},
+		onUsage: options.onUsage,
 		onDiagnostic: (message) => diagnostics.push(message),
 		onSessionChanged: () => {},
 		onShutdownRequested: () => {},
@@ -131,6 +133,23 @@ function activeTool(child: ManagedChildSession, name: string) {
 	if (!tool) {throw new Error(`Missing active tool: ${name}`);}
 	return tool;
 }
+
+it("reports the cost of each new model response to the owning session", async () => {
+	const costs: number[] = [];
+	const { child } = await createChild({
+		settings: { extensions: [mockProviderPath] },
+		onUsage: ({ usage }) => costs.push(usage.cost.total),
+	});
+	const model = child.session.modelRuntime.getModel("mock", "mock");
+	if (!model) {throw new Error("Mock model was not registered");}
+	await child.session.setModel(model);
+
+	await child.session.prompt('mock:\nusage {"output":3,"cost":{"output":0.125}}\ntext "first"');
+	expect(costs).toEqual([0.125]);
+
+	await child.session.prompt('mock:\nusage {"output":2,"cost":{"output":0.25}}\ntext "second"');
+	expect(costs).toEqual([0.125, 0.25]);
+});
 
 describe("managed child built-in extensions", () => {
 	it("connects registered MCP servers and exposes their tools through codemode and tool search", async () => {

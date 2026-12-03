@@ -8,10 +8,7 @@
  */
 
 import { Type } from "typebox";
-import type { Usage } from "@earendil-works/pi-ai";
 import { formatTokenCount } from "./format.js";
-import { addCostBreakdown } from './agent-session-registry.js';
-import type { AgentCostBreakdown } from './agent-session-registry.js';
 import type { AgentState, AgentStatus, AgentUsage } from "./agent-set.js";
 import { modelDisplayName } from "./status-display.js";
 import type { AgentCompleteData } from "./messages.js";
@@ -201,49 +198,6 @@ export type TeardownAffectedAgentData = {
 export type TeardownResultData = {
 	agents: TeardownAgentData[];
 	affectedAgents?: TeardownAffectedAgentData[];
-}
-
-/** Sum the usage summaries that a teardown result reports for its subtree. */
-export function sumAgentUsage(usages: readonly AgentUsage[]): AgentUsage {
-	return usages.reduce<AgentUsage>(
-		(total, usage) => {
-			const costBreakdown = addCostBreakdown(total.costBreakdown, usage.costBreakdown);
-			return {
-				input: total.input + usage.input,
-				output: total.output + usage.output,
-				cacheRead: total.cacheRead + usage.cacheRead,
-				cacheWrite: total.cacheWrite + usage.cacheWrite,
-				cost: total.cost + usage.cost,
-				turns: total.turns + usage.turns,
-				...(costBreakdown !== undefined ? { costBreakdown } : undefined),
-			};
-		},
-		{ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 },
-	);
-}
-
-/** Adapt the local cumulative summary to pi's ToolResultMessage usage contract. */
-export function toPiUsage(usage: AgentUsage): Usage {
-	const costBreakdown: AgentCostBreakdown = usage.costBreakdown ?? {
-		input: 0,
-		output: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-	};
-	return {
-		input: usage.input,
-		output: usage.output,
-		cacheRead: usage.cacheRead,
-		cacheWrite: usage.cacheWrite,
-		totalTokens: usage.input + usage.output + usage.cacheRead + usage.cacheWrite,
-		cost: {
-			input: costBreakdown.input,
-			output: costBreakdown.output,
-			cacheRead: costBreakdown.cacheRead,
-			cacheWrite: costBreakdown.cacheWrite,
-			total: usage.cost,
-		},
-	};
 }
 
 const TeardownAffectedAgentSchema = Type.Object({

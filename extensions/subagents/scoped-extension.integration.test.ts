@@ -1755,7 +1755,7 @@ describe("root orchestration integration", () => {
 		expect(created.child.abort).toHaveBeenCalledTimes(1);
 	});
 
-	it("returns teardown usage in pi's nested-tool usage shape", async () => {
+	it("preserves the teardown usage summary without charging it again", async () => {
 		const parentSessionFile = path.join(tmpRoot!, "parent.jsonl");
 		fs.writeFileSync(parentSessionFile, "");
 		const { pi, tools, handlers } = makePi();
@@ -1782,8 +1782,7 @@ describe("root orchestration integration", () => {
 				content: [{ type: "text", text: "finished" }],
 			},
 		});
-		// A child teardown carries the grandchild's usage as a tool result. The
-		// parent must retain it until its own teardown returns the subtree total.
+		// Only the enclosing tool result contributes usage to the summary.
 		worker.hooks.onEvent({
 			type: "tool_execution_end",
 			toolCallId: "nested-call",
@@ -1804,8 +1803,8 @@ describe("root orchestration integration", () => {
 		});
 		worker.hooks.onEvent({
 			type: "tool_execution_end",
-			toolCallId: "teardown-call",
-			toolName: "teardown",
+			toolCallId: "outer-call",
+			toolName: "codemode",
 			result: {
 				content: [{ type: "text", text: "removed" }],
 				usage: {
@@ -1821,14 +1820,9 @@ describe("root orchestration integration", () => {
 		});
 
 		const result = await execute(tools, "teardown", { agent: "worker" }, ctx);
-		expect(result.usage).toEqual({
-			input: 13,
-			output: 5,
-			cacheRead: 6,
-			cacheWrite: 0,
-			totalTokens: 24,
-			cost: { input: 0.006, output: 0.008, cacheRead: 0.01, cacheWrite: 0.012, total: 0.03 },
-		});
+		expect(result.usage).toBeUndefined();
+		expect(result.structuredContent.agents[0].usage).toMatchObject({ input: 13, output: 5, cacheRead: 6 });
+		expect(result.structuredContent.agents[0].usage.cost).toBeCloseTo(0.03);
 	});
 
 	it("repairs a stale errored state when assistant usage proves the run continued", async () => {
@@ -2185,7 +2179,7 @@ describe("root orchestration integration", () => {
 			},
 		});
 		const firstTeardown = await execute(tools, "teardown", { agent: "worker" }, ctx);
-		expect(firstTeardown.usage.cost.total).toBeCloseTo(0.01);
+		expect(firstTeardown.structuredContent.agents[0].usage.cost).toBeCloseTo(0.01);
 
 		await execute(tools, "resurrect", {
 			agents: [{
@@ -2213,11 +2207,11 @@ describe("root orchestration integration", () => {
 			},
 		});
 		const secondTeardown = await execute(tools, "teardown", { agent: "worker-restored" }, ctx);
-		expect(secondTeardown.usage).toMatchObject({
+		expect(secondTeardown.structuredContent.agents[0].usage).toMatchObject({
 			input: 5,
 			output: 2,
 			cacheRead: 1,
-			cost: { total: 0.02 },
+			cost: 0.02,
 		});
 	});
 

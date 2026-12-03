@@ -1,6 +1,6 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, createCodemodeExtension, createEventBus, createMcpExtension, createToolSearchExtension, resolveCliModel, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
-import type { AgentSession, AgentSessionEvent, AgentSessionRuntime, EventBusController, PromptOptions, ExtensionCommandContextActions, ExtensionError, LoadExtensionsResult, SessionStartEvent } from '@earendil-works/pi-coding-agent';
+import type { AgentSession, AgentSessionEvent, AgentSessionRuntime, EventBusController, PromptOptions, ExtensionCommandContextActions, ExtensionError, LoadExtensionsResult, SessionStartEvent, UsageRecord } from '@earendil-works/pi-coding-agent';
 import { formatAgentPath } from './agent-path.js';
 import type { AgentPath } from './agent-path.js';
 import type { ChildToolPolicy } from "./child-tool-policy.js";
@@ -12,6 +12,7 @@ import { createSubagentsExtension } from './scoped-extension.js';
 import type { SubagentScope } from './scoped-extension.js';
 import { registerSessionTreeStore } from "./scoped-store.js";
 import { rootExtensionPath } from "./root-extension-path.mts";
+import { createChildUsageObserver } from "./session-usage.js";
 
 export type ChildSessionTarget =
 	| { kind: "new"; cwd: string; sessionDir: string }
@@ -71,6 +72,7 @@ export type ChildSessionRuntimeReplaced = Readonly<{
 
 export type ChildSessionHooks = {
 	onEvent(event: AgentSessionEvent): void;
+	onUsage?(record: UsageRecord): void;
 	/** Non-fatal setup diagnostics must not be mistaken for prompt failures. */
 	onDiagnostic?(message: string, type?: "info" | "warning" | "error"): void;
 	onSessionChanged(metadata: ChildSessionMetadata): void;
@@ -270,7 +272,14 @@ export class ManagedChildSession {
 		this.activeEventBus = binding.eventBus;
 		try {
 			// Subscribe before binding so session_start work cannot outrun status hooks.
-			this.unsubscribeSession = session.subscribe((event) => this.hooks.onEvent(event));
+			const onUsage = this.hooks.onUsage?.bind(this.hooks);
+			const observeUsage = onUsage ? createChildUsageObserver(session, onUsage, (error) => {
+				this.hooks.onDiagnostic?.(`Could not record child session usage: ${String(error)}`, "warning");
+			}) : undefined;
+			this.unsubscribeSession = session.subscribe((event) => {
+				observeUsage?.(event);
+				this.hooks.onEvent(event);
+			});
 			await session.bindExtensions(this.createExtensionBindings(session));
 			if (typeof session.thinkingLevel === "string") {
 				this.hooks.onEvent({ type: "thinking_level_changed", level: session.thinkingLevel });

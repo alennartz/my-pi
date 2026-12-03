@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import { addCostBreakdown, costBreakdownFromUsage } from './agent-session-registry.js';
 import type { AgentCostBreakdown } from './agent-session-registry.js';
+import { MIRRORED_USAGE_KIND } from "./session-usage.js";
 
 /**
  * Reconstruct the runtime-status fields of an agent from its persisted pi
@@ -122,6 +123,7 @@ export function parseSessionSnapshot(sessionFile: string): SessionSnapshot {
 
 		const entry = parsed as {
 			type?: unknown;
+			kind?: unknown;
 			message?: {
 				role?: unknown;
 				model?: unknown;
@@ -174,7 +176,7 @@ export function parseSessionSnapshot(sessionFile: string): SessionSnapshot {
 			continue;
 		}
 
-		if (entry.type === "usage" || entry.type === "compaction" || entry.type === "branch_summary") {
+		if ((entry.type === "usage" && entry.kind !== MIRRORED_USAGE_KIND) || entry.type === "compaction" || entry.type === "branch_summary") {
 			addUsage(snapshot.usage, entry.usage);
 		}
 	}

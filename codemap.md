@@ -134,6 +134,7 @@ Long-lived in-process subagent orchestration extension — creates and manages S
 - Route messages locally and reject wait cycles. Record child results by incarnation and deliver them through an await or notice.
 - Persist explicit user holds. Sessions and results do not depend on whether a Pimote view is open.
 - Expose the hierarchy, guarded controls, borrowed child-session leases, and pure presenters through one Pimote provider per root.
+- Record new child and descendant usage in native Pi session totals without changing quota accounting.
 - Render the TUI dashboard and report live work to Pimote's idle-reap guard.
 
 **Dependencies:** Persona Workspaces (imports its pure `declaration.ts` persona parser for spawn-time active-persona selection; a one-way code dependency — see that module for the reciprocal registry dependency); Pimote SDK (registers the root-scoped subagent provider)
@@ -145,6 +146,7 @@ Long-lived in-process subagent orchestration extension — creates and manages S
 - `extensions/subagents/notification-queue.ts` and `extensions/subagents/message-router.ts`: parent notices and agent messaging.
 - `extensions/subagents/provider.ts`, `extensions/subagents/presenters.ts`, `extensions/subagents/presenters-legacy.ts`, and `extensions/subagents/tool-progress.ts`: SDK integration and card data from native Pi events and sessions.
 - `extensions/subagents/tool-results.ts`, `extensions/subagents/child-tool-policy.ts`, and `extensions/subagents/child-session-marker.ts`: model-facing results, tool policy, and persona binding.
+- `extensions/subagents/session-usage.ts`: forward new usage from native child session entries to the parent.
 - `extensions/subagents/activity.ts`, `extensions/subagents/status-display.ts`, and `extensions/subagents/model-tiers.ts`: idle reap, TUI status, and model selection.
 - `vitest.config.ts` (repo root — test runner config)
 - `skills/orchestrating-agents/SKILL.md`

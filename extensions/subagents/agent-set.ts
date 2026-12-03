@@ -36,6 +36,7 @@ import type { AgentChannelSpec } from './channels.js';
 import { MessageRouter } from './message-router.js';
 import type { MessagePort, RoutedMessage } from './message-router.js';
 import { parseSessionSnapshot } from "./session-snapshot.js";
+import { MIRRORED_USAGE_KIND } from "./session-usage.js";
 import { activityPreview, formatTokenCount } from "./format.js";
 import { stripThinkingSuffix } from "./model-tiers.js";
 import { serializeAgentMessage, serializeAgentTorndown, serializeGroupTorndown, serializeSubagentIdentity } from './messages.js';
@@ -786,6 +787,7 @@ export class SubagentManager {
 			},
 			hooks: {
 				onEvent: (event) => this.applyChildEvent(entry, event),
+				onUsage: (record) => this.opts.pi.appendUsage(record),
 				onDiagnostic: (message, type) => this.applyChildDiagnostic(entry, message, type),
 				onSessionChanged: () => this.persistReplacement(entry),
 				onRuntimeReplaced: () => {},
@@ -941,9 +943,8 @@ export class SubagentManager {
 		}
 
 		if (event.type === "entry_appended" && event.entry?.type === "usage") {
-			// Cache warming and other model-attributed session entries are not
-			// assistant messages, but pi still includes their usage in session cost.
-			this.recordToolUsage(entry, event.entry.usage);
+			// The subtree total already includes usage from the originating node.
+			if (event.entry.kind !== MIRRORED_USAGE_KIND) {this.recordToolUsage(entry, event.entry.usage);}
 			return;
 		}
 

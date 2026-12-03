@@ -40,7 +40,7 @@ import { activityPreview } from "./format.js";
 import { formatOverrideNote } from "./tool-result.js";
 import { truncateForModel } from "../../lib/truncate.ts";
 import { required } from "../../lib/required.ts";
-import { formatUsageLine, statusData, sumAgentUsage, toPiUsage, AwaitResultSchema, InterruptResultSchema, ModelsResultSchema, ResurrectResultSchema, SendResultSchema, SpawnResultSchema, StatusResultSchema, TeardownResultSchema } from './tool-results.js';
+import { formatUsageLine, statusData, AwaitResultSchema, InterruptResultSchema, ModelsResultSchema, ResurrectResultSchema, SendResultSchema, SpawnResultSchema, StatusResultSchema, TeardownResultSchema } from './tool-results.js';
 import type { AwaitResultData, InterruptResultData, ModelsResultData, ResurrectResultData, SendResultData, SpawnResultData, StatusResultData, TeardownResultData } from './tool-results.js';
 import { loadWorkspacePersona } from "../persona-workspaces/declaration.ts";
 import { TIERS_UNCONFIGURED_MESSAGE, loadTierConfig, resolveDeclaredModelRef, renderTierTable, stripThinkingSuffix } from './model-tiers.js';
@@ -1509,11 +1509,8 @@ class SubagentSessionOwner {
 			state: "complete",
 			data: { operation: "teardown", parameters: { ...(params.agent ? { agent: params.agent } : undefined), source: "model" }, result: { affectedAgents } },
 		};
-		// `usage` is pi's ToolResultMessage accounting seam. `details` does not
-		// contribute to the root session total.
-		const usage = toPiUsage(sumAgentUsage(agents.map((agent) => agent.usage)));
 		const result = cardResult(offered, card, data);
-		return { ...result, usage, details: { ...result.details, ...settlementReceiptDetails(offered, receipts) } };
+		return { ...result, details: { ...result.details, ...settlementReceiptDetails(offered, receipts) } };
 	}
 
 	/** User resurrection: the parent learns of it as context, without a turn. */
