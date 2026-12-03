@@ -1,8 +1,8 @@
 import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname } from "node:path";
+import { basename, dirname, relative } from "node:path";
 import { CURRENT_SESSION_VERSION, SessionManager } from '@earendil-works/pi-coding-agent';
 import type { ExtensionAPI, ExtensionCommandContext, SessionHeader } from '@earendil-works/pi-coding-agent';
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
@@ -216,16 +216,40 @@ function createGitClient() {
 	};
 }
 
-export function createSessionGateway(sessionDir: string | undefined): WorktreeDependencies["sessions"] {
+type SourceSession = Pick<SessionManager, "getSessionDir" | "getSessionFile"> &
+	Partial<Pick<SessionManager, "getCustomSessionDir">>;
+
+async function findRecentSession(cwd: string, sessionDir: string | undefined) {
+	const session = SessionManager.continueRecent(cwd, sessionDir);
+	const storedCwd = session.getHeader()?.cwd;
+	if (storedCwd && relative(cwd, storedCwd) === "") {
+		return session.getSessionFile();
+	}
+	// Pi assumes the default directory contains only sessions for its own cwd.
+	// Older Worktree versions could also save sessions for other checkouts there.
+	const sessions = await SessionManager.list(cwd, sessionDir);
+	return sessions.find((entry) => entry.cwd && relative(cwd, entry.cwd) === "")?.path;
+}
+
+export function createSessionGateway(source?: SourceSession): WorktreeDependencies["sessions"] {
+	const sourceDir = source?.getSessionDir() || undefined;
+	const sessionDir = source?.getCustomSessionDir ? source.getCustomSessionDir() : sourceDir;
+	const sourceFile = source?.getSessionFile();
+	const searchDirs = sessionDir
+		? [sessionDir]
+		: new Set([undefined, sourceDir, sourceFile ? dirname(sourceFile) : undefined]);
 	return {
 		async continueRecent(cwd: string) {
-			const session = SessionManager.continueRecent(cwd, sessionDir);
-			const sessionFile = session?.getSessionFile();
-			// When no recent session exists, SessionManager.continueRecent falls
-			// back to a fresh, lazily persisted session — its file is not on disk
-			// yet, so switching into it would land in process.cwd() (see create()).
-			// Treat it as "no recent session" so the caller routes to create().
-			return sessionFile && existsSync(sessionFile) ? sessionFile : undefined;
+			let newest: { path: string; mtime: number } | undefined;
+			for (const dir of searchDirs) {
+				const path = await findRecentSession(cwd, dir);
+				// continueRecent can return a fresh session that does not exist on disk.
+				const mtime = path ? statSync(path, { throwIfNoEntry: false })?.mtimeMs : undefined;
+				if (path && mtime !== undefined && (!newest || mtime > newest.mtime)) {
+					newest = { path, mtime };
+				}
+			}
+			return newest?.path;
 		},
 		async create(cwd: string) {
 			const manager = SessionManager.create(cwd, sessionDir);
@@ -246,6 +270,7 @@ export function createSessionGateway(sessionDir: string | undefined): WorktreeDe
 				timestamp: new Date().toISOString(),
 				cwd: manager.getCwd(),
 			};
+			mkdirSync(dirname(sessionFile), { recursive: true });
 			writeFileSync(sessionFile, `${JSON.stringify(header)}\n`, { flag: "wx" });
 			return sessionFile;
 		},
@@ -281,8 +306,8 @@ function createDependencies(
 ): WorktreeDependencies {
 	const commandCwd = ctx.cwd ?? process.cwd();
 	const repoRoot = resolveRepoRoot(commandCwd);
-	const sessionDir = ctx.sessionManager?.getSessionDir?.();
-	const currentSessionFile = ctx.sessionManager?.getSessionFile?.();
+	const source = ctx.sessionManager;
+	const currentSessionFile = source?.getSessionFile();
 
 	return {
 		env: {
@@ -292,7 +317,7 @@ function createDependencies(
 			currentSessionFile,
 		},
 		git: createGitClient(),
-		sessions: createSessionGateway(sessionDir),
+		sessions: createSessionGateway(source),
 		agent: {
 			sendMergeInstruction: sendUserMessageAndAwaitTurn,
 		},
