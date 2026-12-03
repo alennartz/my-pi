@@ -13,7 +13,7 @@ import { RunningToolProgress } from "./tool-progress.js";
 
 const serverPath = fileURLToPath(new URL("./fixtures/mcp-test-server.mjs", import.meta.url));
 const mockProviderPath = fileURLToPath(new URL("../mock-provider/index.ts", import.meta.url));
-const registry = { waitForLiveNode: async () => false } as ChildSessionConfig["scope"]["registry"];
+const registry = { waitForLiveNode: async () => false, subscribe: () => () => undefined } as ChildSessionConfig["scope"]["registry"];
 let root: string;
 let cwd: string;
 let agentDir: string;
@@ -149,6 +149,30 @@ it("reports the cost of each new model response to the owning session", async ()
 
 	await child.session.prompt('mock:\nusage {"output":2,"cost":{"output":0.25}}\ntext "second"');
 	expect(costs).toEqual([0.125, 0.25]);
+});
+
+it("reports a paid branch summary without waiting for another prompt", async () => {
+	fs.writeFileSync(path.join(cwd, ".pi", "extensions", "summary.ts"), `
+		export default function (pi) {
+			pi.on("session_before_tree", () => ({ summary: {
+				summary: "Earlier work",
+				usage: {
+					input: 16, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 18,
+					cost: { input: 0.125, output: 0.125, cacheRead: 0, cacheWrite: 0, total: 0.25 },
+				},
+			} }));
+		}
+	`);
+	const costs: number[] = [];
+	const { child } = await createChild({
+		settings: { extensions: [mockProviderPath], defaultProvider: "mock", defaultModel: "mock" },
+		onUsage: ({ usage }) => costs.push(usage.cost.total),
+	});
+	await child.session.prompt('mock:\ntext "first"');
+	const target = child.session.sessionManager.getLeafId()!;
+	await child.session.prompt('mock:\ntext "second"');
+	await child.session.navigateTree(target, { summarize: true });
+	expect(costs.reduce((total, cost) => total + cost, 0)).toBe(0.25);
 });
 
 describe("managed child built-in extensions", () => {

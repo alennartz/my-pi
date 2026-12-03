@@ -25,6 +25,7 @@ import type {
 	SubagentPresentationProvider,
 	SubagentPresenters,
 	SubagentToolExecution,
+	SubagentTopologyEvent,
 } from "@pimote/sdk/subagents";
 import { createSubagentsExtension } from "./scoped-extension.js";
 import { getPersistencePaths, loadPersistedAgents } from "./persistence.js";
@@ -301,7 +302,7 @@ class RootHarness {
 		readonly recorder: LiveRecorder,
 	) {}
 
-	static async open(workspace: Workspace, model: ScriptedModel, sessionManager: SessionManager, reason: "startup" | "resume"): Promise<RootHarness> {
+	static async open(workspace: Workspace, model: ScriptedModel, sessionManager: SessionManager, reason: "startup" | "resume", { recordChildren = true } = {}): Promise<RootHarness> {
 		const eventBus = createEventBus();
 		const createRuntime: CreateAgentSessionRuntimeFactory = async (options) => {
 			const services = await createAgentSessionServices({
@@ -346,10 +347,12 @@ class RootHarness {
 		for (const event of pending) {recorder.handle(event);}
 		deliver = (event) => recorder.handle(event);
 		model.attached = (id) => harness.attachedTo(id);
-		harness.unsubscribers.push(provider.subscribe((event) => {
-			if (event.kind === "node_added") {void harness.attach(event.node.path, event.node.incarnation);}
-		}));
-		for (const node of provider.snapshot().nodes) {void harness.attach(node.path, node.incarnation);}
+		if (recordChildren) {
+			harness.unsubscribers.push(provider.subscribe((event) => {
+				if (event.kind === "node_added") {void harness.attach(event.node.path, event.node.incarnation);}
+			}));
+			for (const node of provider.snapshot().nodes) {void harness.attach(node.path, node.incarnation);}
+		}
 		return harness;
 	}
 
@@ -359,6 +362,10 @@ class RootHarness {
 
 	get presenters(): SubagentPresenters {
 		return this.provider.presenters;
+	}
+
+	node(id: string) {
+		return this.provider.snapshot().nodes.find((node) => node.path.join("/") === id);
 	}
 
 	/** Resolves once the harness records the child's current session. */
@@ -569,12 +576,12 @@ afterAll(() => {
 	else {process.env.PI_CODING_AGENT_DIR = previousAgentDir;}
 });
 
-async function start(): Promise<RootHarness> {
+async function start(options?: { recordChildren: boolean }): Promise<RootHarness> {
 	workspace = newWorkspace();
 	process.env.PI_CODING_AGENT_DIR = workspace.agentDir;
 	model.reset();
 	faux.setResponses(Array.from({ length: 500 }, () => (context: TranscriptContext, options: SimpleStreamOptions | undefined) => model.reply(context, options)));
-	harness = await RootHarness.open(workspace, model, SessionManager.create(workspace.cwd, workspace.sessionDir), "startup");
+	harness = await RootHarness.open(workspace, model, SessionManager.create(workspace.cwd, workspace.sessionDir), "startup", options);
 	return harness;
 }
 
@@ -908,6 +915,85 @@ it("adds nested usage to live Pi totals before teardown and preserves it on resu
 	await root.quiesce();
 	expect(root.provider.snapshot().nodes).toEqual([]);
 	expect(childTokensBilledTo(root)).toBe(charged);
+});
+
+it("publishes native session spend for unopened children and retains it after removal and resume", async () => {
+	const options = { recordChildren: false };
+	const first = await start(options);
+	const charged = {
+		input: 13, output: 17, cacheRead: 19, cacheWrite: 23, totalTokens: 72,
+		cost: { input: 0.125, output: 0.25, cacheRead: 0.0625, cacheWrite: 0.0625, total: 0.5 },
+	};
+	const grandOutput = "finished the paid check";
+	const extensionDir = path.join(workspace.cwd, ".pi", "extensions");
+	fs.mkdirSync(extensionDir, { recursive: true });
+	fs.writeFileSync(path.join(extensionDir, "paid-check.ts"), `
+		export default function (pi) {
+			pi.on("message_end", ({ message }) => {
+				if (message.role === "assistant" && message.content.some((part) => part.text === ${JSON.stringify(grandOutput)})) {
+					pi.appendUsage(${JSON.stringify({ kind: "paid-check", provider: "fake", model: "paid", usage: charged })});
+				}
+			});
+		}
+	`);
+	const grandGate = deferred();
+	model.gates.set("grand", grandGate.promise);
+	model.childScripts.set("worker", ({ last }) => last.role === "user" && lastTextOf(last) === "check the build"
+		? calls(["subagent", { agents: [{ id: "grand", task: "check one detail" }] }])
+		: fauxAssistantMessage("worker done"));
+	model.childScripts.set("grand", () => fauxAssistantMessage(grandOutput));
+	model.steps.set("spawn", SPAWN_WORKER);
+	const updates: SubagentTopologyEvent[] = [];
+	const unsubscribe = first.provider.subscribe((event) => updates.push(event));
+	const before = await (async () => {
+		await first.step("spawn");
+		await waitFor(() => first.node("worker")?.state === "idle" && Boolean(first.node("worker/grand")));
+		await first.provider.setHold({ ...first.node("worker/grand")!, held: true });
+		return first.node("worker")!.usage;
+	})().finally(grandGate.resolve);
+	await first.quiesce();
+	unsubscribe();
+	const { total, ...costBreakdown } = charged.cost;
+	const aggregate = first.node("worker")!.usage;
+	const grandUsage = first.node("worker/grand")!.usage;
+	expect(grandUsage).toMatchObject({ cost: total, costBreakdown });
+	expect(updates).toContainEqual(expect.objectContaining({
+		kind: "node_updated",
+		node: expect.objectContaining({ path: ["worker"], state: "idle", usage: expect.objectContaining({ cost: total, costBreakdown }) }),
+	}));
+	expect(aggregate).toMatchObject({ cost: total, costBreakdown, turns: before.turns });
+	for (const field of ["input", "output", "cacheRead", "cacheWrite"] as const) {
+		expect(aggregate[field]).toBe(before[field] + grandUsage[field]);
+	}
+	expect(first.session.getSessionStats().cost).toBe(total);
+
+	const sessionFile = first.session.sessionFile!;
+	async function resume(previous: RootHarness): Promise<RootHarness> {
+		await previous.dispose();
+		harness = undefined;
+		const restored = await RootHarness.open(workspace, model, SessionManager.open(sessionFile, workspace.sessionDir), "resume", options);
+		harness = restored;
+		await waitFor(() => restored.provider.snapshot().ready);
+		return restored;
+	}
+	const restored = await resume(first);
+	expect(restored.node("worker")?.usage).toEqual(aggregate);
+	expect(restored.node("worker/grand")?.usage).toEqual(grandUsage);
+	await restored.provider.teardown(restored.node("worker/grand")!);
+	expect(restored.node("worker/grand")).toBeUndefined();
+	expect(restored.node("worker")?.usage).toEqual(aggregate);
+
+	const withoutGrand = await resume(restored);
+	expect(withoutGrand.node("worker/grand")).toBeUndefined();
+	expect(withoutGrand.node("worker")?.usage).toEqual(aggregate);
+	model.steps.set("remove", () => calls(["teardown", { agent: "worker" }]));
+	await withoutGrand.step("remove");
+	expect(toolCard(withoutGrand, "teardown")).toMatchObject({ data: { result: { affectedAgents: [
+		{ path: ["worker"], usage: before },
+	] } } });
+	const saved = reloadCards(withoutGrand.presenters, [], withoutGrand.session.sessionManager.getEntries());
+	expect(saved.get(`tool:${lastCallId(withoutGrand, "teardown")}`)).toEqual(toolCard(withoutGrand, "teardown"));
+	expect(withoutGrand.session.getSessionStats().cost).toBe(total);
 });
 
 describe("settlement delivery across the pi seam", () => {

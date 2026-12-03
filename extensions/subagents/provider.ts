@@ -1,3 +1,4 @@
+import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type {
 	AgentPath,
 	BorrowedAgentSession,
@@ -18,8 +19,9 @@ import type {
 	SubagentUsage,
 } from "@pimote/sdk/subagents";
 import type { AgentNodeSnapshot, AgentSessionRegistry, RegistryEvent } from "./agent-session-registry.js";
-import { isRegisteredAgentNode } from "./agent-session-registry.js";
+import { addCostBreakdown, costBreakdownFromUsage, isRegisteredAgentNode } from "./agent-session-registry.js";
 import type { SubagentControlPort } from "./control-port.js";
+import { usageOfEntry } from "./session-usage.js";
 
 export interface SubagentProviderOptions {
 	registry: AgentSessionRegistry;
@@ -52,6 +54,7 @@ type LeaseRecord = {
 export function createSubagentProvider(options: SubagentProviderOptions): OwnedSubagentProvider {
 	const { registry, control, presenters } = options;
 	const nodes = new Map<string, SubagentNodeSnapshot>();
+	const sessionUsage = new WeakMap<AgentSession, SubagentUsage>();
 	const listeners = new Set<(event: SubagentTopologyEvent) => void>();
 	const leases = new Set<LeaseRecord>();
 	let sequence = 0;
@@ -64,6 +67,21 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 		if (snapshot.ownership === "registry") {nodes.set(pathKey(snapshot.path), project(snapshot));}
 	}
 	const unsubscribe = registry.subscribe(onRegistryEvent);
+
+	function nativeSession(path: AgentPath): AgentSession | undefined {
+		const node = registry.get(path);
+		return node && isRegisteredAgentNode(node) ? node.session.session : undefined;
+	}
+
+	function usageFor(snapshot: AgentNodeSnapshot): SubagentUsage {
+		const session = nativeSession(snapshot.path);
+		if (!session) {return snapshot.operational.usage;}
+		const cached = sessionUsage.get(session);
+		if (cached) {return cached;}
+		const usage = projectSessionUsage(session);
+		sessionUsage.set(session, usage);
+		return usage;
+	}
 
 	function project(snapshot: AgentNodeSnapshot): SubagentNodeSnapshot {
 		const operational = snapshot.operational;
@@ -80,7 +98,7 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 			...(operational.thinkingLevel !== undefined ? { thinkingLevel: operational.thinkingLevel } : undefined),
 			state: operational.state,
 			...(operational.lastActivity ? { activity: operational.lastActivity } : undefined),
-			usage: usageOf(operational.usage),
+			usage: usageFor(snapshot),
 			...(fill !== undefined ? { contextFill: fill } : undefined),
 			channels: [...snapshot.channels],
 			waitingFor: (operational.waitingForPaths ?? []).map((path) => [...path]),
@@ -130,7 +148,10 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 			return;
 		}
 		if (event.type === "runtime_replaced") {
-			nodes.set(pathKey(event.node.path), project(event.node));
+			const key = pathKey(event.node.path);
+			const previous = nodes.get(key);
+			const node = project(event.node);
+			nodes.set(key, node);
 			publish({
 				sequence: ++sequence,
 				kind: "runtime_replaced",
@@ -139,8 +160,15 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 				oldSessionId: event.oldSessionId,
 				newSessionId: event.newSessionId,
 			});
+			if (previous && JSON.stringify(previous.usage) !== JSON.stringify(node.usage)) {
+				publish({ sequence: ++sequence, kind: "node_updated", node });
+			}
 			rebindLeases(event.node.path);
 			return;
+		}
+		if (event.type === "session_usage_changed") {
+			const session = nativeSession(event.node.path);
+			if (session) {sessionUsage.delete(session);}
 		}
 		setNode(event.node);
 		if (event.type === "node_added") {refreshParent(event.node.path);}
@@ -331,14 +359,17 @@ function contextFill(lastTurnInput: number, contextWindow: number | undefined): 
 	return Math.max(0, Math.min(100, Math.round((lastTurnInput / contextWindow) * 100)));
 }
 
-function usageOf(usage: SubagentUsage): SubagentUsage {
-	return {
-		input: usage.input,
-		output: usage.output,
-		cacheRead: usage.cacheRead,
-		cacheWrite: usage.cacheWrite,
-		cost: usage.cost,
-		...(usage.costBreakdown ? { costBreakdown: { ...usage.costBreakdown } } : undefined),
-		turns: usage.turns,
-	};
+function projectSessionUsage(session: AgentSession): SubagentUsage {
+	const { tokens, cost, assistantMessages } = session.getSessionStats();
+	const { input, output, cacheRead, cacheWrite } = tokens;
+	let costBreakdown: SubagentUsage["costBreakdown"];
+	for (const entry of session.sessionManager.getEntries()) {
+		const categoryCosts = costBreakdownFromUsage(usageOfEntry(entry));
+		if (categoryCosts) {costBreakdown = addCostBreakdown(costBreakdown, categoryCosts);}
+	}
+	return Object.freeze({
+		input, output, cacheRead, cacheWrite, cost,
+		...(costBreakdown ? { costBreakdown: Object.freeze(costBreakdown) } : undefined),
+		turns: assistantMessages,
+	});
 }

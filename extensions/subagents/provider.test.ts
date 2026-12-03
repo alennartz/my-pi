@@ -16,7 +16,7 @@ const operational: AgentOperationalSnapshot = {
 	waitingFor: [],
 };
 
-function child(path: AgentPath, sessionId: string, incarnation: string, patch: Partial<AgentOperationalSnapshot> = {}): RegisteredAgentNode {
+function child(path: AgentPath, sessionId: string, incarnation: string, patch: Partial<AgentOperationalSnapshot> = {}, sessionUsage = operational.usage): RegisteredAgentNode {
 	const snapshot: AgentNodeSnapshot = {
 		path,
 		parentPath: path.slice(0, -1),
@@ -29,7 +29,12 @@ function child(path: AgentPath, sessionId: string, incarnation: string, patch: P
 		channels: ["parent"],
 		operational: { ...operational, ...patch },
 	};
-	const native = { sessionId, dispose: vi.fn(async () => undefined) } as unknown as AgentSession;
+	const native = {
+		sessionId,
+		sessionManager: { getEntries: () => [] },
+		getSessionStats: () => ({ tokens: sessionUsage, cost: sessionUsage.cost, assistantMessages: sessionUsage.turns }),
+		dispose: vi.fn(async () => undefined),
+	} as unknown as AgentSession;
 	return { snapshot, session: { session: native, capabilities: { operations: ["prompt"] } } as unknown as ManagedChildSession } as RegisteredAgentNode;
 }
 
@@ -69,10 +74,10 @@ function fixture() {
 			nodes[index] = child(path, previous.sessionId, previous.incarnation, { ...previous.operational, ...patch });
 			emit({ type: "node_updated", previous, node: nodes[index].snapshot });
 		},
-		replaceRuntime(path: AgentPath, sessionId: string) {
+		replaceRuntime(path: AgentPath, sessionId: string, sessionUsage?: AgentOperationalSnapshot["usage"]) {
 			const index = nodes.findIndex((item) => JSON.stringify(item.snapshot.path) === JSON.stringify(path));
 			const previous = nodes[index].snapshot;
-			nodes[index] = child(path, sessionId, previous.incarnation, previous.operational);
+			nodes[index] = child(path, sessionId, previous.incarnation, previous.operational, sessionUsage);
 			emit({ type: "runtime_replaced", previous, node: nodes[index].snapshot, oldSessionId: previous.sessionId, newSessionId: sessionId });
 		},
 		remove(path: AgentPath) {
@@ -122,6 +127,16 @@ describe("subagent provider topology", () => {
 		replaceRuntime(["worker"], "s-worker-2");
 		expect(events).toEqual([expect.objectContaining({ kind: "runtime_replaced", path: ["worker"], incarnation: "i-worker", oldSessionId: "s-worker", newSessionId: "s-worker-2" })]);
 		expect(provider.snapshot().nodes[0]).toMatchObject({ sessionId: "s-worker-2", incarnation: "i-worker" });
+	});
+	it("publishes replacement usage even when the runtime keeps its session ID", () => {
+		const { provider, events, replaceRuntime } = fixture();
+		const emptySession = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 };
+		replaceRuntime(["worker"], "s-worker", emptySession);
+		expect(events).toContainEqual(expect.objectContaining({
+			kind: "node_updated",
+			node: expect.objectContaining({ sessionId: "s-worker", usage: emptySession }),
+		}));
+		expect(provider.snapshot().nodes[0].usage).toEqual(emptySession);
 	});
 });
 

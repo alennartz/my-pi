@@ -1,6 +1,6 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, createCodemodeExtension, createEventBus, createMcpExtension, createToolSearchExtension, resolveCliModel, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
-import type { AgentSession, AgentSessionEvent, AgentSessionRuntime, EventBusController, PromptOptions, ExtensionCommandContextActions, ExtensionError, LoadExtensionsResult, SessionStartEvent, UsageRecord } from '@earendil-works/pi-coding-agent';
+import type { AgentSession, AgentSessionEvent, AgentSessionRuntime, EventBusController, PromptOptions, ExtensionCommandContextActions, ExtensionError, ExtensionFactory, LoadExtensionsResult, SessionStartEvent, UsageRecord } from '@earendil-works/pi-coding-agent';
 import { formatAgentPath } from './agent-path.js';
 import type { AgentPath } from './agent-path.js';
 import type { ChildToolPolicy } from "./child-tool-policy.js";
@@ -73,6 +73,7 @@ export type ChildSessionRuntimeReplaced = Readonly<{
 export type ChildSessionHooks = {
 	onEvent(event: AgentSessionEvent): void;
 	onUsage?(record: UsageRecord): void;
+	onSessionUsageChanged?(source: SessionManager): void;
 	/** Non-fatal setup diagnostics must not be mistaken for prompt failures. */
 	onDiagnostic?(message: string, type?: "info" | "warning" | "error"): void;
 	onSessionChanged(metadata: ChildSessionMetadata): void;
@@ -136,6 +137,7 @@ function createDefaultCapabilities(session: AgentSession): SubagentCapabilities 
 
 type SessionBinding = {
 	eventBus: EventBusController;
+	observeUsage?: (event: AgentSessionEvent) => void;
 };
 
 type RuntimeFactoryOptions = {
@@ -272,12 +274,8 @@ export class ManagedChildSession {
 		this.activeEventBus = binding.eventBus;
 		try {
 			// Subscribe before binding so session_start work cannot outrun status hooks.
-			const onUsage = this.hooks.onUsage?.bind(this.hooks);
-			const observeUsage = onUsage ? createChildUsageObserver(session, onUsage, (error) => {
-				this.hooks.onDiagnostic?.(`Could not record child session usage: ${String(error)}`, "warning");
-			}) : undefined;
 			this.unsubscribeSession = session.subscribe((event) => {
-				observeUsage?.(event);
+				binding.observeUsage?.(event);
 				this.hooks.onEvent(event);
 			});
 			await session.bindExtensions(this.createExtensionBindings(session));
@@ -468,11 +466,27 @@ export async function createManagedChildSession(
 			const effectiveCwd = options.sessionManager.getCwd() || options.cwd;
 			const settingsManager = SettingsManager.create(effectiveCwd, options.agentDir);
 			const eventBus = createEventBus();
+			const observeUsage = hooks.onUsage || hooks.onSessionUsageChanged
+				? createChildUsageObserver(options.sessionManager, {
+					append: hooks.onUsage?.bind(hooks),
+					changed: () => hooks.onSessionUsageChanged?.(options.sessionManager),
+					onError: (error) => notifyDiagnostic(hooks, `Could not record child session usage: ${String(error)}`),
+				})
+				: undefined;
+			const subagents = createSubagentsExtension(config.scope);
+			const scopedExtension: ExtensionFactory = (pi) => {
+				if (observeUsage) {
+					pi.on("session_tree", ({ summaryEntry }) => {
+						if (summaryEntry) {observeUsage({ type: "entry_appended", entry: summaryEntry });}
+					});
+				}
+				return subagents(pi);
+			};
 			const resourceLoaderOptions = {
 				eventBus,
 				appendSystemPrompt,
 				extensionFactories: [
-					{ name: "subagents-child", factory: createSubagentsExtension(config.scope) },
+					{ name: "subagents-child", factory: scopedExtension },
 					{ name: "codemode", factory: createCodemodeExtension(), replaceable: true, builtin: true },
 					{ name: "tool-search", factory: createToolSearchExtension(), replaceable: true, builtin: true },
 					{ name: "mcp", factory: createMcpExtension(), replaceable: true, builtin: true },
@@ -524,7 +538,7 @@ export async function createManagedChildSession(
 				registerSessionTreeStore(options.sessionManager, treeStore);
 			}
 			reportExtensionDiagnostics(sessionResult.extensionsResult?.errors, hooks);
-			bindingsBySession.set(sessionResult.session, { eventBus });
+			bindingsBySession.set(sessionResult.session, { eventBus, observeUsage });
 			return { ...sessionResult, services, diagnostics: services.diagnostics };
 		} catch (error) {
 			if (live) {

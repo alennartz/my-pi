@@ -531,6 +531,9 @@ than files:
   Subagent usage requires Pi 1.8.0 or later. Pi adds child and descendant
   usage to the parent’s footer and `/session` totals after model responses.
   Teardown does not add a second charge. Resume does not replay past usage.
+  Pimote shows the same session totals for subagents, even when their views
+  are closed. Totals retain usage from descendants that have been removed.
+  Subagent status and teardown reports still use manager accounting.
   Provider quota accounting stays separate.
 
   Pimote displays cards from native Pi tool calls, results, and custom messages.

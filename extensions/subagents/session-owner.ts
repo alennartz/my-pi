@@ -326,6 +326,7 @@ class DashboardHost {
 	subscribe(registry: AgentSessionRegistry, ownerPath: AgentPath, manager: SubagentManager): void {
 		if (this.registryUnsubscribe) {return;}
 		this.registryUnsubscribe = registry.subscribe((event) => {
+			if (event.type === "session_usage_changed") {return;}
 			const path = event.node.path;
 			if (path.length <= ownerPath.length) {return;}
 			if (!ownerPath.every((segment, index) => segment === path[index])) {return;}

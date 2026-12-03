@@ -75,6 +75,7 @@ export function subtractCostBreakdown(
 
 export type AgentOperationalSnapshot = Readonly<{
 	state: "running" | "idle" | "waiting" | "errored" | "dead";
+	/** Own usage only. Subtree deltas sum this field across the live nodes. */
 	usage: AgentUsage;
 	model?: string;
 	/** Pi thinking level used for the current model. */
@@ -118,6 +119,7 @@ export type RegistryEvent =
 	| { type: "node_added"; node: AgentNodeSnapshot }
 	| { type: "node_updated"; previous: AgentNodeSnapshot; node: AgentNodeSnapshot }
 	| { type: "node_removed"; node: AgentNodeSnapshot }
+	| { type: "session_usage_changed"; node: AgentNodeSnapshot }
 	| {
 			type: "runtime_replaced";
 			previous: AgentNodeSnapshot;
@@ -369,6 +371,12 @@ export class AgentSessionRegistry {
 				const decoratedHooks: ChildSessionHooks = {
 					onEvent: request.hooks.onEvent.bind(request.hooks),
 					onUsage: request.hooks.onUsage?.bind(request.hooks),
+					onSessionUsageChanged: (source) => {
+						const node = this.nodes.get(pathKey);
+						if (node?.session.session.sessionManager === source) {
+							this.emit({ type: "session_usage_changed", node: node.snapshot });
+						}
+					},
 					onDiagnostic: request.hooks.onDiagnostic?.bind(request.hooks),
 					getCapabilities: request.hooks.getCapabilities?.bind(request.hooks),
 					onShutdownRequested: request.hooks.onShutdownRequested.bind(request.hooks),
