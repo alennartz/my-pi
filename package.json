@@ -23,7 +23,8 @@
     ],
     "quotaProviders": {
       "llmgateway": "./extensions/quota-providers/impls/devpass-quota.ts",
-      "openai": "./extensions/quota-providers/impls/openai-quota.ts"
+      "openai": "./extensions/quota-providers/impls/openai-quota.ts",
+      "github-copilot": "./extensions/quota-providers/impls/copilot.ts"
     }
   },
   "devDependencies": {

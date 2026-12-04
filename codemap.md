@@ -270,18 +270,20 @@ DevPass source reads LLM Gateway usage and catalog data for an `llmgateway`
 attachment. It reports the monthly window from `billingCycleAnchor` and an
 independent `premium-weekly` limit when the account provides one. The OpenAI
 source reads app-specific ChatGPT windows and maps their usage percentages to
-configured API-dollar budgets.
+configured API-dollar budgets. The Copilot source reads the `github-copilot`
+account's AI-credit usage and reports its calendar-month limit.
 
 **Responsibilities:** provider-specific usage requests, billing-window
-interpretation, and model-to-limit membership mapping
+interpretation, credential loading, and model-to-limit membership mapping
 
 **Dependencies:** Quota Providers (typed source seam), LLM Gateway usage and
-catalog endpoints, `LLMGATEWAY_API_KEY`, ChatGPT app usage endpoint, pi OAuth
-credentials
+catalog endpoints, `LLMGATEWAY_API_KEY`, ChatGPT app and GitHub Copilot
+usage endpoints, and pi OAuth credentials
 
 **Files:**
 - `extensions/quota-providers/impls/devpass-quota.ts`
 - `extensions/quota-providers/impls/openai-quota.ts`
+- `extensions/quota-providers/impls/copilot.ts`
 
 ### Shared Tool Seam
 

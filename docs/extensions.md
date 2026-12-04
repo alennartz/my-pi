@@ -330,6 +330,15 @@ in the same scope are skipped with a warning. Discovery runs at session start
 and repeats when pi reloads the extension. The built-in package registers the
 `llmgateway` and `openai` sources.
 
+### Built-in GitHub Copilot quota source
+
+`extensions/quota-providers/impls/copilot.ts` is a quota source for the
+`github-copilot` attachment. Set its `module` to that file in
+`quota-providers.json`. It reads the stored GitHub OAuth login from
+`auth.json`, queries Copilot's account-usage endpoint, and reports AI-credit
+usage as a calendar-month dollar quota. It requires token-based AI-credit
+billing; legacy premium-request billing and Enterprise logins are unsupported.
+
 Quota sources are TypeScript or JavaScript modules. Follow the seam types in
 `extensions/quota-providers/lib/types.ts` when writing one outside this repo.
 
