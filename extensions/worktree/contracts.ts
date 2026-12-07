@@ -130,7 +130,7 @@ export interface WorktreeCommandRuntime {
 export interface WorktreeDependencies {
 	env: WorktreeEnvironment;
 	git: WorktreeGitClient;
-	sessions: WorktreeSessionGateway;
+	sessionsForRepository: (mainCwd: string) => WorktreeSessionGateway;
 	agent: WorktreeAgentGateway;
 	runtime: WorktreeCommandRuntime;
 }

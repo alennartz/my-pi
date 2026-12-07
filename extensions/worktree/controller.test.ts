@@ -19,6 +19,12 @@ function createDependencies() {
 		isMain: false,
 	};
 
+	const sessions = {
+		continueRecent: vi.fn(async (): Promise<string | undefined> => "/sessions/worktree-recent.jsonl"),
+		create: vi.fn(async () => "/sessions/new.jsonl"),
+		forkFrom: vi.fn(async () => "/sessions/forked.jsonl"),
+		discard: vi.fn(async () => undefined),
+	};
 	const dependencies: WorktreeDependencies = {
 		env: {
 			cwd: "/repo/main",
@@ -39,12 +45,7 @@ function createDependencies() {
 			isAncestor: vi.fn(async () => true),
 			detectDefaultBranch: vi.fn(async () => "main"),
 		},
-		sessions: {
-			continueRecent: vi.fn(async () => "/sessions/worktree-recent.jsonl"),
-			create: vi.fn(async () => "/sessions/new.jsonl"),
-			forkFrom: vi.fn(async () => "/sessions/forked.jsonl"),
-			discard: vi.fn(async () => undefined),
-		},
+		sessionsForRepository: () => sessions,
 		agent: {
 			sendMergeInstruction: vi.fn(async () => undefined),
 		},
@@ -57,7 +58,7 @@ function createDependencies() {
 	};
 
 	return {
-		dependencies,
+		dependencies: { ...dependencies, sessions },
 		mainRepo,
 		currentWorktree,
 	};

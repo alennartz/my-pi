@@ -12,6 +12,7 @@ import type {
 	WorktreeDependencies,
 	WorktreeForkOptions,
 	WorktreeInfo,
+	WorktreeSessionGateway,
 } from "./contracts.ts";
 import { createWorktreeController } from "./controller.ts";
 import { required } from "../../lib/required.ts";
@@ -231,13 +232,14 @@ async function findRecentSession(cwd: string, sessionDir: string | undefined) {
 	return sessions.find((entry) => entry.cwd && relative(cwd, entry.cwd) === "")?.path;
 }
 
-export function createSessionGateway(source?: SourceSession): WorktreeDependencies["sessions"] {
+export function createSessionGateway(mainCwd: string, source?: SourceSession): WorktreeSessionGateway {
 	const sourceDir = source?.getSessionDir() || undefined;
-	const sessionDir = source?.getCustomSessionDir ? source.getCustomSessionDir() : sourceDir;
+	const customDir = source?.getCustomSessionDir ? source.getCustomSessionDir() : sourceDir;
+	const sessionDir = customDir ?? SessionManager.create(mainCwd).getSessionDir();
 	const sourceFile = source?.getSessionFile();
-	const searchDirs = sessionDir
-		? [sessionDir]
-		: new Set([undefined, sourceDir, sourceFile ? dirname(sourceFile) : undefined]);
+	const searchDirs = customDir
+		? [customDir]
+		: new Set([undefined, sessionDir, sourceDir, sourceFile ? dirname(sourceFile) : undefined]);
 	return {
 		async continueRecent(cwd: string) {
 			let newest: { path: string; mtime: number } | undefined;
@@ -317,7 +319,7 @@ function createDependencies(
 			currentSessionFile,
 		},
 		git: createGitClient(),
-		sessions: createSessionGateway(source),
+		sessionsForRepository: (mainCwd) => createSessionGateway(mainCwd, source),
 		agent: {
 			sendMergeInstruction: sendUserMessageAndAwaitTurn,
 		},

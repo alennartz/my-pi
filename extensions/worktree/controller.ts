@@ -51,11 +51,12 @@ function requireWorktreeAtPath(worktrees: readonly WorktreeInfo[], path: string)
 }
 
 export function createWorktreeController(dependencies: WorktreeDependencies): WorktreeController {
-	const { env, git, sessions, agent, runtime } = dependencies;
+	const { env, git, sessionsForRepository, agent, runtime } = dependencies;
 
 	return {
 		async create(request) {
 			const worktrees = await git.listWorktrees(env.cwd);
+			const sessions = sessionsForRepository(requireMainWorktree(worktrees).path);
 			const existing = findWorktreeByBranch(worktrees, request.branchName);
 			if (existing) {
 				const sessionFile = await getResumeSessionFile(sessions, existing.path);
@@ -151,6 +152,7 @@ export function createWorktreeController(dependencies: WorktreeDependencies): Wo
 			// failing after the worktree/branch are gone would strand the user in
 			// a deleted cwd with no session switch.
 			const sourceSessionFile = requireCurrentSessionFile(env);
+			const sessions = sessionsForRepository(mainWorktree.path);
 
 			const mergeTarget = await resolveMergeTarget(git, mainWorktree.path, request.mergeTarget);
 
