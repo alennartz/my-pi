@@ -40,6 +40,7 @@ describe("ask_user tool", () => {
 		"2. Stop — End the task",
 		"2. Stop — End the task\nAnnotation: Archive the draft first.",
 		"  Pause and ask again tomorrow.\nKeep the draft.  ",
+		'{ "counts": { "Stop": 2 }, "annotations": { "reviewer": "Archive the draft first." } }',
 	])("passes the selector answer through unchanged: %j", async (answer) => {
 		const tool = setup();
 		const ctx = {

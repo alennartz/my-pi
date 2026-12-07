@@ -57,14 +57,18 @@ describe("showAskUser", () => {
 		expect(select).not.toHaveBeenCalled();
 	});
 
-	it("falls back to ctx.ui.select when custom components are unavailable", async () => {
+	it("offers custom answers and opts into shared voting when custom components are unavailable", async () => {
 		const custom = vi.fn().mockResolvedValue(undefined);
 		const select = vi.fn().mockResolvedValue("Not on the list");
 		const ctx = makeCtx({ custom, select });
 
 		const result = await showAskUser(ctx, "pick one", options);
 
-		expect(select).toHaveBeenCalledWith("pick one", ["1. alpha", "2. beta — second"], expect.objectContaining({ allowCustomAnswer: true }));
+		expect(select).toHaveBeenCalledWith(
+			"pick one",
+			["1. alpha", "2. beta — second"],
+			expect.objectContaining({ allowCustomAnswer: true, collectVotes: true }),
+		);
 		expect(result).toBe("Not on the list");
 	});
 

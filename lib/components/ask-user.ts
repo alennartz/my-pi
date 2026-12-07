@@ -294,6 +294,9 @@ export async function showAskUser(
 		return label;
 	});
 
-	const selectOptions: ExtensionUIDialogOptions & { allowCustomAnswer: boolean } = { allowCustomAnswer: true };
+	const selectOptions: ExtensionUIDialogOptions & { allowCustomAnswer: boolean; collectVotes: boolean } = {
+		allowCustomAnswer: true,
+		collectVotes: true,
+	};
 	return ctx.ui.select(title, selectLabels, selectOptions);
 }
