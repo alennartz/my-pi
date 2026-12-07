@@ -44,7 +44,11 @@ When this phase is complete, you should be able to articulate clearly what the r
 
 **Say when you don't know.** If you don't understand something, say so. Research it, gather more evidence, ask for help. Pretending to understand is the fastest path to a bad fix.
 
-### Phase 3: Decide — Fix or Consult
+### Phase 3: Take a step back
+
+Now that you have a root cause, take a step back and think about whether or not this bug is just an exemplar of a larger class of bug and if it would be possible to completely eliminate that class of bugs through a higher level fix or even a design change or refactor. If the answer is yes then seriously consider the risk associated with the broader fix.
+
+### Phase 4: Decide — Fix or Consult
 
 Before touching any code, decide whether you should fix autonomously or present your findings to the user first.
 
