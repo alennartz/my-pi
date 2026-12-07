@@ -301,6 +301,24 @@ PI_CODING_AGENT_DIR="$HOME/.pi/agent/quota-credentials/openai-codex" pi auth log
 
 If your agent directory differs from `~/.pi/agent`, replace the path above.
 
+### Built-in GitHub Copilot quota source
+
+Add a `github-copilot` block to `~/.pi/agent/quota-providers.json`:
+
+```json
+{
+  "providers": {
+    "github-copilot": {}
+  }
+}
+```
+
+The built-in source reads the GitHub Copilot OAuth login from
+`<agentDir>/auth.json`. It queries Copilot's account-usage endpoint and reports
+AI-credit usage as a calendar-month dollar quota. It requires token-based
+AI-credit billing. Legacy premium-request billing and Enterprise logins are
+unsupported.
+
 ### Register a quota source
 
 A pi package registers sources by provider ID in its `package.json`:
@@ -328,7 +346,7 @@ Project packages participate only when pi trusts the project. A project source
 replaces a user-package source for the same provider ID. Conflicting sources
 in the same scope are skipped with a warning. Discovery runs at session start
 and repeats when pi reloads the extension. The built-in package registers the
-`llmgateway` and `openai` sources.
+`llmgateway`, `openai`, and `github-copilot` sources.
 
 Quota sources are TypeScript or JavaScript modules. Follow the seam types in
 `extensions/quota-providers/lib/types.ts` when writing one outside this repo.
