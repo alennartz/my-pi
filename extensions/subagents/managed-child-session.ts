@@ -476,10 +476,20 @@ export async function createManagedChildSession(
 				: undefined;
 			const subagents = createSubagentsExtension(config.scope);
 			const scopedExtension: ExtensionFactory = (pi) => {
+				pi.on("turn_start", async (_event, ctx) => {
+					const sessionFile = ctx.sessionManager.getSessionFile();
+					await config.scope.services.publishTurnStart({
+						sessionId: ctx.sessionManager.getSessionId(),
+						cwd: ctx.sessionManager.getCwd(),
+						...(sessionFile ? { sessionFile } : undefined),
+						childPath: [...childPath],
+					});
+				});
 				pi.on("turn_end", async (event, ctx) => {
 					const sessionFile = ctx.sessionManager.getSessionFile();
 					await config.scope.services.publishTurnEnd({
 						sessionId: ctx.sessionManager.getSessionId(),
+						cwd: ctx.sessionManager.getCwd(),
 						messageEntryId: event.messageEntryId,
 						...(sessionFile ? { sessionFile } : undefined),
 						childPath: [...childPath],

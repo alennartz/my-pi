@@ -2,19 +2,29 @@ import type { AgentPath } from "./agent-path.js";
 import type { SubagentControlPort } from "./control-port.js";
 import type { RunningToolProgress } from "./tool-progress.js";
 
-export type ChildTurnSource = Readonly<{
+export type ChildTurnStartSource = Readonly<{
 	sessionId: string;
-	messageEntryId: string;
+	cwd: string;
 	sessionFile?: string;
 	childPath?: AgentPath;
 }>;
 
+export type ChildTurnSource = Readonly<{
+	sessionId: string;
+	messageEntryId: string;
+	cwd?: string;
+	sessionFile?: string;
+	childPath?: AgentPath;
+}>;
+
+export type ChildTurnStartListener = (source: ChildTurnStartSource) => Promise<void>;
 export type ChildTurnListener = (source: ChildTurnSource) => Promise<void>;
 
 /** Root-scoped services every manager in one tree shares. */
 export type SubagentTreeServices = Readonly<{
 	control: SubagentControlPort;
 	toolProgress: RunningToolProgress;
+	publishTurnStart(source: ChildTurnStartSource): Promise<void>;
 	publishTurnEnd(source: ChildTurnSource): Promise<void>;
 	/** Report a descendant restore. The provider turns ready once every reported restore ends. */
 	trackRestore(restore: Promise<unknown>): void;

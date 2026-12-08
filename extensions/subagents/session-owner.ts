@@ -624,6 +624,7 @@ class SubagentSessionOwner {
 					control: new SubagentControlPort(),
 					toolProgress: new RunningToolProgress(),
 					trackRestore: (restore) => rootProvider.current?.trackRestore(restore),
+					publishTurnStart: (source) => rootProvider.current?.publishTurnStart(source) ?? Promise.resolve(),
 					publishTurnEnd: (source) => rootProvider.current?.publishTurnEnd(source) ?? Promise.resolve(),
 				};
 			const registry = this.scope.kind === "child" ? this.scope.registry : this.createRootRegistry(ctx, services);
@@ -718,19 +719,23 @@ class SubagentSessionOwner {
 		services.control.unregister(this.scopePath(), managerControl);
 		dashboard.preventLateMounts();
 		unregisterProvider?.();
-		provider?.shutdown();
+		provider?.beginShutdown();
 		try {
 			await manager.softShutdown();
 		} finally {
-			dashboard.shutdown(ctx);
-			if (this.scope.kind === "root") {
-				try {
-					await registry.dispose();
-				} finally {
-					services.control.clear();
-					unregisterSessionTreeStore(ctx.sessionManager, registry.getScopedStore());
-					registry.getScopedStore().clear();
+			try {
+				dashboard.shutdown(ctx);
+				if (this.scope.kind === "root") {
+					try {
+						await registry.dispose();
+					} finally {
+						services.control.clear();
+						unregisterSessionTreeStore(ctx.sessionManager, registry.getScopedStore());
+						registry.getScopedStore().clear();
+					}
 				}
+			} finally {
+				provider?.shutdown();
 			}
 		}
 	}

@@ -188,6 +188,37 @@ describe("subagent provider leases", () => {
 });
 
 describe("subagent provider child turns", () => {
+	it("awaits start listeners, isolates failures, and stops delivery after unsubscribe or shutdown", async () => {
+		const { provider } = fixture();
+		const source = { sessionId: "child-session", cwd: "/work/child", sessionFile: "/sessions/child.jsonl", childPath: ["worker", "scout"] };
+		const received: string[] = [];
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => { release = resolve; });
+		const unsubscribe = provider.subscribeTurnStart(async (turn) => {
+			received.push(turn.cwd);
+			await gate;
+		});
+		const unsubscribeFailure = provider.subscribeTurnStart(async () => { throw new Error("start listener failed"); });
+		const completion = provider.publishTurnStart(source);
+		let completed = false;
+		void completion.then(() => { completed = true; });
+		await new Promise<void>((resolve) => { setImmediate(resolve); });
+		expect(received).toEqual([source.cwd]);
+		expect(completed).toBe(false);
+
+		release();
+		await expect(completion).resolves.toBeUndefined();
+		unsubscribe();
+		unsubscribeFailure();
+		await provider.publishTurnStart({ ...source, cwd: "/other" });
+		expect(received).toEqual([source.cwd]);
+
+		provider.subscribeTurnStart(async (turn) => { received.push(turn.cwd); });
+		provider.shutdown();
+		await provider.publishTurnStart({ ...source, cwd: "/closed" });
+		expect(received).toEqual([source.cwd]);
+	});
+
 	it("awaits listeners, isolates failures, and stops delivery after unsubscribe or shutdown", async () => {
 		const { provider } = fixture();
 		const source = { sessionId: "child-session", messageEntryId: "entry-1", childPath: ["worker", "scout"] };

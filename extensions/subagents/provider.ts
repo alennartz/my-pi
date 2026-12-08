@@ -22,7 +22,7 @@ import type { AgentNodeSnapshot, AgentSessionRegistry, RegistryEvent } from "./a
 import { addCostBreakdown, costBreakdownFromUsage, isRegisteredAgentNode } from "./agent-session-registry.js";
 import type { SubagentControlPort } from "./control-port.js";
 import { usageOfEntry } from "./session-usage.js";
-import type { ChildTurnListener, ChildTurnSource } from "./tree-services.js";
+import type { ChildTurnListener, ChildTurnSource, ChildTurnStartListener, ChildTurnStartSource } from "./tree-services.js";
 
 export interface SubagentProviderOptions {
 	registry: AgentSessionRegistry;
@@ -32,13 +32,17 @@ export interface SubagentProviderOptions {
 
 /** The root provider plus the owner-side lifecycle calls it does not expose. */
 export type OwnedSubagentProvider = SubagentPresentationProvider & {
+	subscribeTurnStart(listener: ChildTurnStartListener): () => void;
+	publishTurnStart(source: ChildTurnStartSource): Promise<void>;
 	subscribeTurnEnd(listener: ChildTurnListener): () => void;
 	publishTurnEnd(source: ChildTurnSource): Promise<void>;
 	/** Report a restore that must end before the provider is ready. */
 	trackRestore(restore: Promise<unknown>): void;
 	/** The root restore ended. The provider turns ready once tracked restores end too. */
 	markRootRestored(): void;
-	/** Close every lease and stop publishing. */
+	/** Close controls, leases, and topology publication before draining children. */
+	beginShutdown(): void;
+	/** Clear turn listeners after draining children. */
 	shutdown(): void;
 };
 
@@ -59,7 +63,8 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 	const nodes = new Map<string, SubagentNodeSnapshot>();
 	const sessionUsage = new WeakMap<AgentSession, SubagentUsage>();
 	const listeners = new Set<(event: SubagentTopologyEvent) => void>();
-	const turnListeners = new Set<ChildTurnListener>();
+	const turnStartListeners = new Set<ChildTurnStartListener>();
+	const turnEndListeners = new Set<ChildTurnListener>();
 	const leases = new Set<LeaseRecord>();
 	let sequence = 0;
 	let closed = false;
@@ -242,6 +247,15 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 		publish({ sequence: ++sequence, kind: "ready" });
 	}
 
+	function closePresentation(): void {
+		if (closed) {return;}
+		for (const record of Array.from(leases)) {closeLease(record, "unavailable");}
+		closed = true;
+		unsubscribe();
+		listeners.clear();
+		nodes.clear();
+	}
+
 	return {
 		presenters,
 
@@ -263,20 +277,24 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 			};
 		},
 
-		subscribeTurnEnd(listener) {
+		subscribeTurnStart(listener) {
 			if (closed) {return () => undefined;}
-			turnListeners.add(listener);
-			return () => { turnListeners.delete(listener); };
+			turnStartListeners.add(listener);
+			return () => { turnStartListeners.delete(listener); };
 		},
 
-		async publishTurnEnd(source) {
-			await Promise.all(Array.from(turnListeners, async (listener) => {
-				try {
-					await listener(source);
-				} catch (error) {
-					console.error("[subagents] Child turn listener failed:", error);
-				}
-			}));
+		publishTurnStart(source) {
+			return publishChildTurn(turnStartListeners, source);
+		},
+
+		subscribeTurnEnd(listener) {
+			if (closed) {return () => undefined;}
+			turnEndListeners.add(listener);
+			return () => { turnEndListeners.delete(listener); };
+		},
+
+		publishTurnEnd(source) {
+			return publishChildTurn(turnEndListeners, source);
 		},
 
 		async acquire(ref) {
@@ -355,16 +373,24 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 			updateReady();
 		},
 
+		beginShutdown: closePresentation,
+
 		shutdown() {
-			if (closed) {return;}
-			for (const record of Array.from(leases)) {closeLease(record, "unavailable");}
-			closed = true;
-			unsubscribe();
-			listeners.clear();
-			turnListeners.clear();
-			nodes.clear();
+			closePresentation();
+			turnStartListeners.clear();
+			turnEndListeners.clear();
 		},
 	};
+}
+
+async function publishChildTurn<T>(listeners: ReadonlySet<(source: T) => Promise<void>>, source: T): Promise<void> {
+	await Promise.all(Array.from(listeners, async (listener) => {
+		try {
+			await listener(source);
+		} catch (error) {
+			console.error("[subagents] Child turn listener failed:", error);
+		}
+	}));
 }
 
 function pathKey(path: AgentPath): string {
