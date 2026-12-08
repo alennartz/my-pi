@@ -18,7 +18,7 @@ import { SshSession, waitFor } from "./session.ts";
 import type { Binding, ConnectSsh } from "./session.ts";
 
 const namespace = { name: "ssh", description: "Remote SSH connection and file tools" };
-const deferred = { exposure: "deferred", executionMode: "parallel", namespace } as const;
+const deferred = { exposure: "deferred", executionMode: "sequential", namespace } as const;
 
 function mirror<P extends TSchema, D, S>(core: ToolDefinition<P, D, S>, name: string, snippet: string) {
 	const { renderCall: _call, renderResult: _result, renderShell: _shell, ...definition } = core;
@@ -71,7 +71,7 @@ export function registerSshTools(pi: Pick<ExtensionAPI, "registerTool" | "on">, 
 		name: "ssh_open",
 		label: "ssh_open",
 		exposure: "direct",
-		executionMode: "parallel",
+		executionMode: "sequential",
 		namespace,
 		promptSnippet: "Bind the SSH helpers to a remote host.",
 		promptGuidelines: [

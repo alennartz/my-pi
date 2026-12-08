@@ -60,7 +60,7 @@ function fakeConnection() {
 }
 
 describe("SSH tool contract", () => {
-	it("registers only the SSH mirror, with only ssh_open exposed by default", () => {
+	it("registers sequential SSH tools, with only ssh_open exposed by default", () => {
 		const { tools } = bindTools(async () => fakeConnection());
 		expect(new Set(tools.keys())).toEqual(new Set([
 			"ssh_open", "ssh_close", "ssh_bash", "ssh_read", "ssh_edit", "ssh_write",
@@ -69,7 +69,7 @@ describe("SSH tool contract", () => {
 		expect(tools.get("ssh_open")?.defaultActive).not.toBe(false);
 		for (const [name, tool] of tools) {
 			if (name !== "ssh_open") {expect(tool.exposure).toBe("deferred");}
-			expect(tool.executionMode).not.toBe("sequential");
+			expect(tool.executionMode).toBe("sequential");
 		}
 	});
 
