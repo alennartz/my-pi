@@ -221,12 +221,12 @@ describe("subagent provider child turns", () => {
 
 	it("awaits listeners, isolates failures, and stops delivery after unsubscribe or shutdown", async () => {
 		const { provider } = fixture();
-		const source = { sessionId: "child-session", messageEntryId: "entry-1", childPath: ["worker", "scout"] };
-		const received: string[] = [];
+		const source = { sessionId: "child-session", messageEntryId: "entry-1", turnEndEntryId: "result-1", childPath: ["worker", "scout"] };
+		const received: { messageEntryId: string; turnEndEntryId?: string }[] = [];
 		let release!: () => void;
 		const gate = new Promise<void>((resolve) => { release = resolve; });
 		const unsubscribe = provider.subscribeTurnEnd(async (turn) => {
-			received.push(turn.messageEntryId);
+			received.push({ messageEntryId: turn.messageEntryId, turnEndEntryId: turn.turnEndEntryId });
 			await gate;
 		});
 		const unsubscribeFailure = provider.subscribeTurnEnd(async () => { throw new Error("listener failed"); });
@@ -235,7 +235,7 @@ describe("subagent provider child turns", () => {
 		let completed = false;
 		void completion.then(() => { completed = true; });
 		await new Promise<void>((resolve) => { setImmediate(resolve); });
-		expect(received).toEqual(["entry-1"]);
+		expect(received).toEqual([{ messageEntryId: "entry-1", turnEndEntryId: "result-1" }]);
 		expect(completed).toBe(false);
 
 		release();
@@ -243,12 +243,12 @@ describe("subagent provider child turns", () => {
 		unsubscribe();
 		unsubscribeFailure();
 		await provider.publishTurnEnd({ ...source, messageEntryId: "entry-2" });
-		expect(received).toEqual(["entry-1"]);
+		expect(received).toHaveLength(1);
 
-		provider.subscribeTurnEnd(async (turn) => { received.push(turn.messageEntryId); });
+		provider.subscribeTurnEnd(async (turn) => { received.push(turn); });
 		provider.shutdown();
 		await provider.publishTurnEnd({ ...source, messageEntryId: "entry-3" });
-		expect(received).toEqual(["entry-1"]);
+		expect(received).toHaveLength(1);
 	});
 });
 

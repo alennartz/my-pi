@@ -247,13 +247,29 @@ async function openRoot(
 	return { runtime, provider };
 }
 
-function persistedAssistant(source: TurnSource) {
+function persistedEntries(source: TurnSource) {
 	if (!source.sessionFile) {throw new Error("Child turn has no session file");}
-	const entries = fs.readFileSync(source.sessionFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+	return fs.readFileSync(source.sessionFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+}
+
+function persistedAssistant(source: TurnSource, entries = persistedEntries(source)) {
 	expect(entries[0]).toMatchObject({ type: "session", id: source.sessionId });
 	const entry = entries.find((candidate) => candidate.id === source.messageEntryId);
 	expect(entry).toMatchObject({ type: "message", message: { role: "assistant" } });
 	return entry;
+}
+
+function expectPersistedToolTurn(source: TurnSource, entries: ReturnType<typeof persistedEntries>) {
+	const assistant = persistedAssistant(source, entries);
+	const calls = assistant.message.content.filter((block: { type: string }) => block.type === "toolCall");
+	const callIds = calls.map((call: { id: string }) => call.id);
+	const results = entries.filter((entry) => entry.type === "message" && entry.message.role === "toolResult" && callIds.includes(entry.message.toolCallId));
+	const last = entries.at(-1);
+	expect(calls).toHaveLength(2);
+	expect(new Set(results.map((entry) => entry.message.toolCallId))).toEqual(new Set(callIds));
+	expect(source.turnEndEntryId).not.toBe(source.messageEntryId);
+	expect(last).toMatchObject({ id: source.turnEndEntryId, type: "message", message: { role: "toolResult" } });
+	expect(callIds).toContain(last.message.toolCallId);
 }
 
 function spawnScript(id: string, task: string, cwd?: string): string {
@@ -321,23 +337,27 @@ describe("managed child turn delivery", () => {
 		}
 	}, 30_000);
 
-	it("awaits an unwatched nested child's persisted turn before its next tool effect", async () => {
+	it("awaits unwatched nested turns and delivers persisted tool results while held", async () => {
 		const workspace = makeWorkspace();
 		const { runtime, provider } = await openRoot(workspace);
 		const turns: TurnSource[] = [];
+		const entriesAtEnd: ReturnType<typeof persistedEntries>[] = [];
 		let release!: () => void;
 		const gate = new Promise<void>((resolve) => { release = resolve; });
 		try {
 			provider.subscribeTurnEnd!(async (source) => {
 				if (!samePath(source, ["worker", "scout"])) {return;}
 				turns.push(source);
+				entriesAtEnd.push(persistedEntries(source));
 				if (turns.length === 1) {await gate;}
 			});
 			const scoutTask = [
 				"mock:",
 				`tool write ${JSON.stringify({ path: "first.txt", content: "first" })}`,
+				`tool write ${JSON.stringify({ path: "first-extra.txt", content: "first extra" })}`,
 				"next",
 				`tool write ${JSON.stringify({ path: "second.txt", content: "second" })}`,
+				`tool write ${JSON.stringify({ path: "second-extra.txt", content: "second extra" })}`,
 				"next",
 				'text "finished"',
 			].join("\n");
@@ -345,17 +365,20 @@ describe("managed child turn delivery", () => {
 			void running.catch(() => undefined);
 			await vi.waitFor(() => expect(turns.length).toBeGreaterThan(0), { timeout: 15_000 });
 			const first = turns[0];
-			const entry = persistedAssistant(first);
-			expect(entry.message.content).toContainEqual(expect.objectContaining({ type: "toolCall", name: "write" }));
+			expectPersistedToolTurn(first, entriesAtEnd[0]);
 			expect(fs.readFileSync(path.join(workspace.cwd, "first.txt"), "utf8")).toBe("first");
 			for (let i = 0; i < 5; i++) {await new Promise<void>((resolve) => { setImmediate(resolve); });}
 			expect(fs.existsSync(path.join(workspace.cwd, "second.txt"))).toBe(false);
+			await vi.waitFor(() => expect(provider.snapshot().nodes.some((node) => samePath({ childPath: node.path }, ["worker", "scout"]))).toBe(true), { timeout: 15_000 });
+			const node = provider.snapshot().nodes.find((candidate) => samePath({ childPath: candidate.path }, ["worker", "scout"]))!;
+			await provider.setHold({ path: node.path, incarnation: node.incarnation, held: true });
 
 			release();
 			await vi.waitFor(() => expect(turns.length).toBeGreaterThan(1), { timeout: 15_000 });
 			expect(fs.readFileSync(path.join(workspace.cwd, "second.txt"), "utf8")).toBe("second");
+			expect(provider.snapshot().nodes.find((candidate) => samePath({ childPath: candidate.path }, ["worker", "scout"]))?.held).toBe(true);
 			expect(turns[1].messageEntryId).not.toBe(first.messageEntryId);
-			persistedAssistant(turns[1]);
+			expectPersistedToolTurn(turns[1], entriesAtEnd[1]);
 			await running;
 		} finally {
 			release();
@@ -514,6 +537,7 @@ describe("managed child turn delivery", () => {
 	it("publishes from a replacement native session with its new identity", async () => {
 		const workspace = makeWorkspace();
 		const turns: TurnSource[] = [];
+		const entriesAtEnd: ReturnType<typeof persistedEntries>[] = [];
 		const starts: TurnStartSource[] = [];
 		const config = childConfig("", workspace.sessionDir, ["worker", "scout"]);
 		config.target = { kind: "new", cwd: workspace.cwd, sessionDir: workspace.sessionDir };
@@ -522,7 +546,7 @@ describe("managed child turn delivery", () => {
 			toolProgress: new RunningToolProgress(),
 			trackRestore: () => undefined,
 			publishTurnStart: async (source) => { starts.push(source); },
-			publishTurnEnd: async (source) => { turns.push(source); },
+			publishTurnEnd: async (source) => { turns.push(source); entriesAtEnd.push(persistedEntries(source)); },
 		};
 		const child = await createManagedChildSession(config, { agentDir: workspace.agentDir }, {
 			onEvent: () => {},
@@ -536,15 +560,22 @@ describe("managed child turn delivery", () => {
 			expect(first).toMatchObject({ sessionId: child.sessionId, cwd: workspace.cwd, childPath: ["worker", "scout"] });
 			expect(starts[0]).toMatchObject({ sessionId: first.sessionId, sessionFile: first.sessionFile, cwd: workspace.cwd, childPath: first.childPath });
 			persistedAssistant(first);
+			expect(first.turnEndEntryId).toBe(first.messageEntryId);
 
 			await child.runtime.newSession();
-			await child.session.prompt('mock:\ntext "replacement"');
-			expect(turns).toHaveLength(2);
+			await child.session.prompt([
+				"mock:",
+				`tool write ${JSON.stringify({ path: "replacement-first.txt", content: "first" })}`,
+				`tool write ${JSON.stringify({ path: "replacement-last.txt", content: "last" })}`,
+				"next",
+				'text "replacement"',
+			].join("\n"));
+			expect(turns).toHaveLength(3);
 			const replacement = turns[1];
 			expect(replacement).toMatchObject({ sessionId: child.sessionId, cwd: workspace.cwd, childPath: ["worker", "scout"] });
 			expect(starts[1]).toMatchObject({ sessionId: replacement.sessionId, sessionFile: replacement.sessionFile, cwd: workspace.cwd, childPath: replacement.childPath });
 			expect(replacement.sessionId).not.toBe(first.sessionId);
-			persistedAssistant(replacement);
+			expectPersistedToolTurn(replacement, entriesAtEnd[1]);
 		} finally {
 			await child.dispose();
 		}

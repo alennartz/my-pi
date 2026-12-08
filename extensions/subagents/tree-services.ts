@@ -12,6 +12,7 @@ export type ChildTurnStartSource = Readonly<{
 export type ChildTurnSource = Readonly<{
 	sessionId: string;
 	messageEntryId: string;
+	turnEndEntryId?: string;
 	cwd?: string;
 	sessionFile?: string;
 	childPath?: AgentPath;

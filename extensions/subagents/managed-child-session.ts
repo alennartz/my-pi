@@ -487,10 +487,12 @@ export async function createManagedChildSession(
 				});
 				pi.on("turn_end", async (event, ctx) => {
 					const sessionFile = ctx.sessionManager.getSessionFile();
+					const turnEndEntryId = ctx.sessionManager.getLeafId();
 					await config.scope.services.publishTurnEnd({
 						sessionId: ctx.sessionManager.getSessionId(),
 						cwd: ctx.sessionManager.getCwd(),
 						messageEntryId: event.messageEntryId,
+						...(turnEndEntryId ? { turnEndEntryId } : undefined),
 						...(sessionFile ? { sessionFile } : undefined),
 						childPath: [...childPath],
 					});
