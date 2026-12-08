@@ -453,6 +453,7 @@ export async function createManagedChildSession(
 	const appendSystemPrompt = [...config.appendSystemPrompt];
 	const initial = initialTarget(config.target);
 	const pathName = formatAgentPath(config.path);
+	const childPath = [...config.path];
 	const bindingsBySession = new WeakMap<AgentSession, SessionBinding>();
 	let live = false;
 	let managed: ManagedChildSession | undefined;
@@ -475,6 +476,15 @@ export async function createManagedChildSession(
 				: undefined;
 			const subagents = createSubagentsExtension(config.scope);
 			const scopedExtension: ExtensionFactory = (pi) => {
+				pi.on("turn_end", async (event, ctx) => {
+					const sessionFile = ctx.sessionManager.getSessionFile();
+					await config.scope.services.publishTurnEnd({
+						sessionId: ctx.sessionManager.getSessionId(),
+						messageEntryId: event.messageEntryId,
+						...(sessionFile ? { sessionFile } : undefined),
+						childPath: [...childPath],
+					});
+				});
 				if (observeUsage) {
 					pi.on("session_tree", ({ summaryEntry }) => {
 						if (summaryEntry) {observeUsage({ type: "entry_appended", entry: summaryEntry });}

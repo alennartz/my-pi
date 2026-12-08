@@ -104,7 +104,7 @@ async function createChild(options: Options = {}) {
 			path: ["worker"],
 			identity: { id: "worker", task: "work", channels: ["parent"] },
 			uplink: { subscribe: () => () => undefined } as unknown as MessagePort,
-			services: { control: new SubagentControlPort(), toolProgress: new RunningToolProgress(), trackRestore: () => undefined },
+			services: { control: new SubagentControlPort(), toolProgress: new RunningToolProgress(), trackRestore: () => undefined, publishTurnEnd: async () => undefined },
 		},
 		toolPolicy: options.toolPolicy ?? resolveChildToolPolicy({ kind: "default" }),
 		skillPaths: [],

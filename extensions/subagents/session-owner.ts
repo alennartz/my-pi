@@ -89,6 +89,8 @@ interface SessionEnvironment {
 	resolveContextWindow(modelId: string): number | undefined;
 }
 
+type RootProviderRef = { current: OwnedSubagentProvider | undefined };
+
 interface ActiveSubagentSession {
 	readonly environment: SessionEnvironment;
 	readonly registry: AgentSessionRegistry;
@@ -615,13 +617,14 @@ class SubagentSessionOwner {
 			}
 			if (this.phase.kind !== "starting") {return;}
 			const environment = createSessionEnvironmentFromContext(ctx, packageAgents);
-			let rootProvider: OwnedSubagentProvider | undefined;
+			const rootProvider: RootProviderRef = { current: undefined };
 			const services: SubagentTreeServices = this.scope.kind === "child"
 				? this.scope.services
 				: {
 					control: new SubagentControlPort(),
 					toolProgress: new RunningToolProgress(),
-					trackRestore: (restore) => rootProvider?.trackRestore(restore),
+					trackRestore: (restore) => rootProvider.current?.trackRestore(restore),
+					publishTurnEnd: (source) => rootProvider.current?.publishTurnEnd(source) ?? Promise.resolve(),
 				};
 			const registry = this.scope.kind === "child" ? this.scope.registry : this.createRootRegistry(ctx, services);
 			const ownerPath = this.scopePath();
@@ -657,7 +660,7 @@ class SubagentSessionOwner {
 					control: services.control,
 					presenters: createSubagentPresenters({ runningToolProgress: (input) => services.toolProgress.get(input) }),
 				});
-				rootProvider = provider;
+				rootProvider.current = provider;
 				unregisterProvider = registerProvider(this.pi, provider);
 			}
 			const session: ActiveSubagentSession = Object.freeze({

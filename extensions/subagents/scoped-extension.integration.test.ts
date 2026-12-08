@@ -101,7 +101,7 @@ import type { JsonValue } from "@earendil-works/pi-ai";
 const key = (agentPath: AgentPath): string => JSON.stringify(agentPath);
 
 function makeServices(): SubagentTreeServices {
-	return { control: new SubagentControlPort(), toolProgress: new RunningToolProgress(), trackRestore: vi.fn() };
+	return { control: new SubagentControlPort(), toolProgress: new RunningToolProgress(), trackRestore: vi.fn(), publishTurnEnd: async () => undefined };
 }
 
 async function tick(): Promise<void> {

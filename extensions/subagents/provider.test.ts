@@ -187,6 +187,40 @@ describe("subagent provider leases", () => {
 	});
 });
 
+describe("subagent provider child turns", () => {
+	it("awaits listeners, isolates failures, and stops delivery after unsubscribe or shutdown", async () => {
+		const { provider } = fixture();
+		const source = { sessionId: "child-session", messageEntryId: "entry-1", childPath: ["worker", "scout"] };
+		const received: string[] = [];
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => { release = resolve; });
+		const unsubscribe = provider.subscribeTurnEnd(async (turn) => {
+			received.push(turn.messageEntryId);
+			await gate;
+		});
+		const unsubscribeFailure = provider.subscribeTurnEnd(async () => { throw new Error("listener failed"); });
+		expect(provider.snapshot().ready).toBe(false);
+		const completion = provider.publishTurnEnd(source);
+		let completed = false;
+		void completion.then(() => { completed = true; });
+		await new Promise<void>((resolve) => { setImmediate(resolve); });
+		expect(received).toEqual(["entry-1"]);
+		expect(completed).toBe(false);
+
+		release();
+		await expect(completion).resolves.toBeUndefined();
+		unsubscribe();
+		unsubscribeFailure();
+		await provider.publishTurnEnd({ ...source, messageEntryId: "entry-2" });
+		expect(received).toEqual(["entry-1"]);
+
+		provider.subscribeTurnEnd(async (turn) => { received.push(turn.messageEntryId); });
+		provider.shutdown();
+		await provider.publishTurnEnd({ ...source, messageEntryId: "entry-3" });
+		expect(received).toEqual(["entry-1"]);
+	});
+});
+
 describe("subagent provider controls", () => {
 	it("forwards the full path and incarnation of each guarded control", async () => {
 		const { provider, control } = fixture();

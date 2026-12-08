@@ -22,6 +22,7 @@ import type { AgentNodeSnapshot, AgentSessionRegistry, RegistryEvent } from "./a
 import { addCostBreakdown, costBreakdownFromUsage, isRegisteredAgentNode } from "./agent-session-registry.js";
 import type { SubagentControlPort } from "./control-port.js";
 import { usageOfEntry } from "./session-usage.js";
+import type { ChildTurnListener, ChildTurnSource } from "./tree-services.js";
 
 export interface SubagentProviderOptions {
 	registry: AgentSessionRegistry;
@@ -31,6 +32,8 @@ export interface SubagentProviderOptions {
 
 /** The root provider plus the owner-side lifecycle calls it does not expose. */
 export type OwnedSubagentProvider = SubagentPresentationProvider & {
+	subscribeTurnEnd(listener: ChildTurnListener): () => void;
+	publishTurnEnd(source: ChildTurnSource): Promise<void>;
 	/** Report a restore that must end before the provider is ready. */
 	trackRestore(restore: Promise<unknown>): void;
 	/** The root restore ended. The provider turns ready once tracked restores end too. */
@@ -56,6 +59,7 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 	const nodes = new Map<string, SubagentNodeSnapshot>();
 	const sessionUsage = new WeakMap<AgentSession, SubagentUsage>();
 	const listeners = new Set<(event: SubagentTopologyEvent) => void>();
+	const turnListeners = new Set<ChildTurnListener>();
 	const leases = new Set<LeaseRecord>();
 	let sequence = 0;
 	let closed = false;
@@ -259,6 +263,22 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 			};
 		},
 
+		subscribeTurnEnd(listener) {
+			if (closed) {return () => undefined;}
+			turnListeners.add(listener);
+			return () => { turnListeners.delete(listener); };
+		},
+
+		async publishTurnEnd(source) {
+			await Promise.all(Array.from(turnListeners, async (listener) => {
+				try {
+					await listener(source);
+				} catch (error) {
+					console.error("[subagents] Child turn listener failed:", error);
+				}
+			}));
+		},
+
 		async acquire(ref) {
 			matchingNode(ref);
 			const borrowed = borrow(ref);
@@ -341,6 +361,7 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 			closed = true;
 			unsubscribe();
 			listeners.clear();
+			turnListeners.clear();
 			nodes.clear();
 		},
 	};
