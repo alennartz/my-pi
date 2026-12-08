@@ -118,7 +118,7 @@ The pipeline phase skills are hidden from the model. Only autoflow drives them.
 - **[ssh-tools](./docs/extensions.md#ssh-tools)**: persistent remote Bash and file tools alongside Pi's local tools
 - **llm-gateway** — registers the `llmgateway` pi provider, refreshes its model catalog, and uses `LLMGATEWAY_API_KEY` for authentication
 - **[mock-provider](./docs/extensions.md#mock-provider)** — registers `mock/mock` for echo and scripted chat responses
-- **quota-providers** — discovers quota sources from pi packages and attaches them to existing providers. Configure policy and source settings in `~/.pi/agent/quota-providers.json`. Includes `/quota` and a status footer.
+- **[quota-providers](./docs/extensions.md#quota-attachments)** — attaches package quota sources automatically to matching Pi providers. Use `/quota` or the footer to check usage. Configure overrides only when needed.
 - **worktree** — `/worktree` command for git worktree-based branch sessions
 - **autoflow-autostart** — opt-in autoflow invocation on the first message of a new session (see above)
 - **session-name** — `set_session_name` tool so the model can name the current session

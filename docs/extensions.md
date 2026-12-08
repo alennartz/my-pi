@@ -29,7 +29,7 @@ extension says so.
 | Subagent model tiers | `~/.pi/agent/model-tiers.json` and `.pi/model-tiers.json` | `cheap`, `medium`, `smart`, `frontier` |
 | LLM Gateway provider | Environment and pi provider ID | `LLMGATEWAY_API_KEY`, provider ID `llmgateway` |
 | Mock provider | Pi model selection and prompt | `mock/mock`, scripted chat responses |
-| Quota attachments | Package `pi.quotaProviders`, `~/.pi/agent/quota-providers.json` | Provider source registration, source settings, and quota policy fields |
+| [Quota attachments](#quota-attachments) | Package `pi.quotaProviders`, optional `~/.pi/agent/quota-providers.json` | Source registration, source settings, and policy overrides |
 | Workspace personas | `<cwd>/AGENTS.md` | `kind`, `name`, `icon`, `description`, `tools`, `model`, `skills`, body |
 | Model prompt overlays | `AGENTS.<model>.md` files | `models` front matter and Markdown body |
 | Subagent definitions | `~/.pi/agent/agents`, `.pi/agents`, package `pi.agents` | `name`, `description`, `icon`, `invocation`, `tools`, `model`, `skills`, body |
@@ -113,7 +113,8 @@ export LLMGATEWAY_API_KEY="..."
 The provider fetches `/v1/models` when its stored catalog is missing, older than
 one hour, or explicitly refreshed. It restores a fresh catalog without a
 network request and restores the stored catalog when network access is disabled.
-The provider owns model discovery and streaming. It does not enforce quota.
+The provider owns model discovery and streaming. For quota policy, see
+[DevPass quota setup](#built-in-devpass-quota-source).
 
 Use `llmgateway` in pi settings and model references. The provider ID replaced
 `devpass-openai-completions`. Migrate existing references before resuming old
@@ -188,48 +189,40 @@ Scripts belong to their conversation and do not consume a shared response queue.
 
 ## Quota attachments
 
-Quota attachments enforce usage policy for existing Pi providers.
-They do not register providers or discover model catalogs. At session start,
-the quota extension attaches package sources to matching Pi provider IDs.
-No config file is needed to use the defaults.
+At session start, the quota extension discovers package sources and matches them
+to registered Pi providers by ID. It does not register providers or discover models.
+A match uses the default policy even if the config file or provider entry is absent.
 
-Use `~/.pi/agent/quota-providers.json` to override policy or supply source settings:
+Use `~/.pi/agent/quota-providers.json` only for policy overrides or source settings.
+For example, to skip Copilot quota tracking and enforcement:
 
 ```json
 {
   "providers": {
-    "llmgateway": {
-      "billingCycleAnchor": "2026-11-01T13:33:00.000Z",
-      "bypassAllowed": true,
-      "lookaheadHours": 6,
-      "maxPollSeconds": 300,
-      "enforceHardCap": false
+    "github-copilot": {
+      "enabled": false
     }
   }
 }
 ```
 
-The top-level `providers` value must be an object. Each key is a Pi provider ID.
-Other fields pass to the matching source unchanged. To skip a source, set
-`"enabled": false` for its provider ID. An omitted provider uses the defaults.
+The top-level `providers` value must be an object keyed by Pi provider ID.
+The extension passes fields other than policy fields to the source. Remove
+any legacy `module` field. The package registration now selects the source.
+Run `/reload` or restart Pi to apply policy changes.
 
-If you used a `module` field, remove it. It no longer selects a source. The
-extension warns when it finds the old field. Register custom sources in a pi
-package as described below.
+| Field | Default | Effect |
+| --- | --- | --- |
+| `enabled` | `true` | Set to `false` to skip the quota source without disabling the Pi provider. |
+| `bypassAllowed` | `true` | Allows `/quota bypass on` to bypass the soft cap for the current session and its subagents. |
+| `lookaheadHours` | `6` | The soft cap uses the spending pace this many hours ahead. |
+| `maxPollSeconds` | `300` | Cached usage can trigger a new poll after this many seconds. Missing data and expired windows can also trigger polls. |
+| `enforceHardCap` | `false` | Set to `true` to block requests at quota exhaustion. Bypass does not override this cap. |
 
-Policy fields have these defaults:
-
-- `enabled` defaults to `true`.
-- `bypassAllowed` defaults to `true`.
-- `lookaheadHours` defaults to `6`.
-- `maxPollSeconds` defaults to `300`.
-- `enforceHardCap` defaults to `false`.
-
-The default policy can block requests that exceed the soft cap.
-If the JSON or a provider block is malformed, the extension warns and uses defaults
-where no valid override exists. Set `PI_CODING_AGENT_DIR` to move the config file
-and its cache. The extension stores state under
-`<agentDir>/cache/quota-providers/<provider-id>/`.
+**The default policy can block requests above the soft cap.** If the JSON or
+a provider entry is malformed, the extension warns and ignores the invalid override.
+The config and cache use the agent directory set by `PI_CODING_AGENT_DIR`.
+The cache lives under `<agentDir>/cache/quota-providers/<provider-id>/`.
 
 Sessions in one process share one in-flight usage poll per provider and agent directory.
 A completed poll or assistant message updates every session footer showing that provider, including idle Pimote sessions.
@@ -253,11 +246,10 @@ Colors are independent of soft-cap and hard-cap enforcement.
 `llmgateway` attachment. It reads usage from `/v1/key` and model membership from
 `/v1/models`. `LLMGATEWAY_API_KEY` is required for both requests.
 
-`billingCycleAnchor` must be an ISO-8601 UTC timestamp at a known monthly
-renewal boundary. It can also be a `$ENV_VAR` reference. The source uses that
-anchor to calculate the monthly window. When the account reports a premium
-pool, it adds an independently resetting `premium-weekly` snapshot and maps
-premium model IDs from catalog prices.
+Set `billingCycleAnchor` in the `llmgateway` provider entry. Use an ISO-8601 UTC
+timestamp for a known monthly renewal, or a `$ENV_VAR` reference to that value.
+The source uses this anchor to calculate the monthly window. If the account
+has a premium pool, the source reports a separate `premium-weekly` limit.
 
 ### Built-in OpenAI app quota source
 
@@ -279,9 +271,10 @@ Set an API-dollar budget for every reported window under `openai`:
 }
 ```
 
-Set the budget to your value. Each `windowBudgets` key is a window length in seconds. For example, `604800` is one week and `18000`
-is five hours. The source fails if a reported window lacks a budget. Set
-`lookaheadHours` below the window length to enable its soft cap.
+Each `windowBudgets` key is a window length in seconds. For example, `604800`
+is one week and `18000` is five hours. Usage polling fails if a reported window
+has no budget. For a soft cap to take effect, set `lookaheadHours` below the
+window length in hours.
 
 Budgets represent API-dollar equivalents, not charges. The source multiplies
 each window's reported usage percentage by its configured budget. Between
@@ -306,20 +299,21 @@ If your agent directory differs from `~/.pi/agent`, replace the path above.
 
 ### Built-in GitHub Copilot quota source
 
-Sign in to Pi's `github-copilot` provider. No quota config entry is required.
-The source reads the GitHub Copilot OAuth login from `<agentDir>/auth.json`.
-It reports AI-credit usage as a calendar-month dollar quota. It requires
-token-based AI-credit billing. It does not support legacy premium-request billing
-or Enterprise logins.
+Sign in to Pi's `github-copilot` provider, select a Copilot model, and run `/quota`.
+No quota config entry is required. You can remove an existing empty
+`"github-copilot": {}` entry without changing its policy.
+
+The source uses the saved GitHub Copilot OAuth login and reports calendar-month
+AI-credit usage in dollars. It requires token-based AI-credit billing.
+It does not support legacy premium-request billing or Enterprise logins.
 
 ### Register a quota source
 
-A pi package registers sources by provider ID in its `package.json`:
+In your Pi package's `package.json`, map a provider ID to a quota source:
 
 ```json
 {
   "pi": {
-    "extensions": ["./extensions"],
     "quotaProviders": {
       "my-provider": "./quota/my-source.ts"
     }
@@ -333,14 +327,13 @@ inside it. A quota-only package needs no extension, skill, prompt, or theme.
 If a package also supplies those resources, at least one must be enabled.
 Discovery does not include packages supplied only through `pi -e`.
 
-Project packages participate only when pi trusts the project. A project source
-replaces a user-package source for the same provider ID. Conflicting sources
-in the same scope are skipped with a warning. Discovery runs at session start
-and repeats when pi reloads the extension. The built-in package registers the
-`llmgateway`, `openai`, and `github-copilot` sources.
+Pi includes project packages only for trusted projects. A project source
+takes precedence over a user source for the same ID. If sources conflict within
+one scope, the extension warns and skips the conflicting provider.
 
-Quota sources are TypeScript or JavaScript modules. Follow the seam types in
-`extensions/quota-providers/lib/types.ts` when writing one outside this repo.
+A source is a TypeScript or JavaScript module that exports `getUsage`, either
+directly or on its default export. See [quota source types](../extensions/quota-providers/lib/types.ts)
+for the usage result and settings interface.
 
 ## Workspace personas
 
