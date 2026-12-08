@@ -164,23 +164,32 @@ describe("quota source package discovery", () => {
 		expect(result.warnings).toEqual([]);
 	});
 
+	it("discovers a configured quota-only package", async () => {
+		const env = createEnvironment();
+		const pkg = path.join(env.root, "quota-only");
+		writeJson(path.join(pkg, "package.json"), { pi: { quotaProviders: { provider: "./quota.ts" } } });
+		const source = createSource(pkg, "quota.ts");
+		configure(env, [], [pkg]);
+
+		expect((await discoverQuotaSources(env.cwd, env.agentDir, true)).sources.get("provider")).toBe(source);
+		expect((await discoverQuotaSources(env.cwd, env.agentDir, false)).sources.has("provider")).toBe(false);
+	});
+
 	it("ignores disabled, absent, and non-package resources", async () => {
 		const env = createEnvironment();
 		const enabled = createPackage(env.root, "enabled", { enabled: "./quota.ts" });
 		const disabled = createPackage(env.root, "disabled", { disabled: "./quota.ts" });
 		const absent = createPackage(env.root, "absent", { absent: "./quota.ts" }, "extensions", false);
-		const quotaOnly = path.join(env.root, "quota-only");
-		writeJson(path.join(quotaOnly, "package.json"), { pi: { quotaProviders: { quotaOnly: "./quota.ts" } } });
 		const localExtension = createPackage(env.root, "local-extension", { localOnly: "./quota.ts" });
-		for (const pkg of [enabled, disabled, absent, quotaOnly, localExtension]) {createSource(pkg, "quota.ts");}
-		configure(env, [enabled, { source: disabled, extensions: [] }, absent, quotaOnly], [], {
+		for (const pkg of [enabled, disabled, absent, localExtension]) {createSource(pkg, "quota.ts");}
+		configure(env, [enabled, { source: disabled, extensions: [] }, absent], [], {
 			extensions: [path.join(localExtension, "extension.ts")],
 		});
 
 		const result = await discoverQuotaSources(env.cwd, env.agentDir, true);
 
 		expect(result.sources.get("enabled")).toBe(path.join(enabled, "quota.ts"));
-		for (const provider of ["disabled", "absent", "quotaOnly", "localOnly"]) {
+		for (const provider of ["disabled", "absent", "localOnly"]) {
 			expect(result.sources.has(provider)).toBe(false);
 		}
 		expect(result.warnings).toEqual([]);

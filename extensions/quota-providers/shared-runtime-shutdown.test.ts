@@ -145,6 +145,7 @@ describe("quota provider lifecycle on a shared runtime", () => {
 			});
 			const registry = new ModelRegistry(runtime);
 			registry.registerProvider(genetecProvider(id));
+			registry.registerProvider("llmgateway", gatewayConfig);
 			return createQuotaSession(registry, id, dir, hasUI);
 		};
 		const child = await open("child", false);

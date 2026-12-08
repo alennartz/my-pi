@@ -33,7 +33,7 @@ function nativeProvider(id: string) {
 	} as any;
 }
 
-async function setup(origin: "builtin" | "models.json" | "legacy" | "native", snapshots: any[], mapping: Record<string, string[]> = {}, hard = true, extraPolicy: Record<string, unknown> | null = {}, projectTrust?: boolean, options?: { hostImport?: "ts" | "mjs" }) {
+async function setup(origin: "builtin" | "models.json" | "legacy" | "native", snapshots: any[], mapping: Record<string, string[]> = {}, hard = true, extraPolicy: Record<string, unknown> | null = {}, projectTrust?: boolean, options?: { hostImport?: "ts" | "mjs"; unregisteredSource?: boolean }) {
 	const dir = tempDir();
 	vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("unexpected network request"); }));
 	const id = origin === "builtin" ? "openai" : `test-${origin.replace(".", "-")}`;
@@ -53,8 +53,17 @@ async function setup(origin: "builtin" | "models.json" | "legacy" | "native", sn
 	const before = original.getModels().map((m) => m.id);
 	expect(before.length).toBeGreaterThan(0);
 	registerFakeQuotaPackage(dir, [id]);
+	const packageDir = join(dir, "quota-source-package");
+	const manifestPath = join(packageDir, "package.json");
+	if (options?.unregisteredSource) {
+		const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+		manifest.pi.quotaProviders["unregistered"] = "./unregistered.mjs";
+		writeFileSync(manifestPath, JSON.stringify(manifest));
+		writeFileSync(join(packageDir, "unregistered.mjs"), `import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(join(dir, "unregistered-source-loaded"))}, "");
+export default { async getUsage() { return { snapshots: [], modelLimitIds: {} }; } };`);
+	}
 	if (options?.hostImport) {
-		const packageDir = join(dir, "quota-source-package");
 		const sourceName = `source.${options.hostImport}`;
 		const customPath = join(packageDir, "custom.mjs");
 		writeFileSync(customPath, "export const available = true;\n");
@@ -70,7 +79,6 @@ export default { async getUsage() { return {
   snapshots: [{ limitId: "monthly", spend: 12, quota: 100, windowStart: Date.now() - 86400000, windowEnd: Date.now() + 86400000, asOf: Date.now() }],
   modelLimitIds: { standard: ["monthly"] },
 }; } };`);
-		const manifestPath = join(packageDir, "package.json");
 		const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
 		manifest.pi.quotaProviders[id] = `./${sourceName}`;
 		writeFileSync(manifestPath, JSON.stringify(manifest));
@@ -134,11 +142,20 @@ describe("quota attachments through the provider registry", () => {
 		expect(other.streamSimple).toHaveBeenCalled();
 	});
 
-	it("leaves discovered sources unattached without policy or when disabled", async () => {
-		const unconfigured = await setup("native", [snapshot(10)], {}, true, null);
-		expect(stream(unconfigured.registry, unconfigured.id)).toBe("native-result");
-		const disabled = await setup("native", [snapshot(10)], {}, true, { enabled: false });
-		expect(stream(disabled.registry, disabled.id)).toBe("native-result");
+	it("applies the default policy without a config file", async () => {
+		const { id, registry } = await setup("native", [snapshot(6)], {}, true, null);
+		expect(() => stream(registry, id)).toThrow(/quota soft cap exceeded/i);
+	});
+
+	it("honors an explicit opt-out", async () => {
+		const { id, registry } = await setup("native", [snapshot(10)], {}, true, { enabled: false });
+		expect(stream(registry, id)).toBe("native-result");
+	});
+
+	it("does not execute quota sources for unregistered providers", async () => {
+		const { ctx, id, registry } = await setup("native", [snapshot(6)], {}, true, null, undefined, { unregisteredSource: true });
+		expect(() => stream(registry, id)).toThrow(/quota soft cap exceeded/i);
+		expect(existsSync(join(ctx.cwd, "unregistered-source-loaded"))).toBe(false);
 	});
 
 	it("attaches project sources only when the session trusts the project", async () => {
@@ -168,8 +185,8 @@ describe("quota attachments through the provider registry", () => {
 		expect(() => stream(registry, id)).toThrow(/quota/i);
 	});
 
-	it("polls a discovered TypeScript source in the detached runner", async () => {
-		const { events, ctx, cacheDir } = await setup("native", [snapshot(0)]);
+	it("polls a discovered TypeScript source without a config file", async () => {
+		const { events, ctx, cacheDir } = await setup("native", [snapshot(0)], {}, true, null);
 		const usagePath = join(cacheDir, "usage.json");
 		rmSync(usagePath);
 		await events.get("model_select")?.({ model: ctx.model }, ctx);

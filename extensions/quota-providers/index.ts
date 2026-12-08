@@ -21,7 +21,7 @@ import type {
 import type { Api, Model, ModelsRefreshOptions, Provider, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { loadQuotaAttachments } from "./lib/attachments.js";
 import { readBypass, writeBypass, resolveRequestStore } from "./lib/bypass.js";
-import { cachePaths, resolveAgentDir } from "./lib/config.js";
+import { cachePaths, POLICY_DEFAULTS, resolveAgentDir } from "./lib/config.js";
 import { decideBlock } from "./lib/enforce.js";
 import {
 	readProviderUsage,
@@ -314,34 +314,36 @@ export default async function quotaProvidersExtension(pi: ExtensionAPI): Promise
 	async function initializeSources(ctx: ExtensionContext): Promise<void> {
 		if (initialization) {return initialization;}
 		initialization = (async () => {
-			if (!attachments.some((attachment) => attachment.enabled)) {return;}
-			const discovered = await discoverQuotaSources(ctx.cwd, agentDir, ctx.isProjectTrusted());
-			for (const warning of discovered.warnings) {console.warn(warning);}
-			const hostAliases = await resolvePiHostAliases();
-			for (const attachment of attachments) {
-				if (!attachment.enabled) {continue;}
-				const modulePath = discovered.sources.get(attachment.providerId);
-				if (!modulePath) {
-					console.warn(
-						`quota-providers: skipping "${attachment.providerId}" — no quota source discovered`,
-					);
-					continue;
+			const { sources, warnings } = await discoverQuotaSources(ctx.cwd, agentDir, ctx.isProjectTrusted());
+			for (const warning of warnings) {console.warn(warning);}
+			const overrides = new Map(attachments.map((attachment) => [attachment.providerId, attachment]));
+			for (const [providerId, override] of overrides) {
+				if (override.enabled && !sources.has(providerId)) {
+					console.warn(`quota-providers: skipping "${providerId}" — no quota source discovered`);
 				}
+			}
+			const selected = [...sources].filter(([providerId]) =>
+				overrides.get(providerId)?.enabled !== false && ctx.modelRegistry.getProvider(providerId),
+			);
+			if (selected.length === 0) {return;}
+
+			const hostAliases = await resolvePiHostAliases();
+			for (const [providerId, modulePath] of selected) {
 				try {
 					await loadQuotaSource(modulePath, hostAliases);
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
 					console.warn(
-						`quota-providers: skipping "${attachment.providerId}" — failed to load quota source: ${message}`,
+						`quota-providers: skipping "${providerId}" — failed to load quota source: ${message}`,
 					);
 					continue;
 				}
 				const record: RecordWithRunner = Object.freeze({
-					id: attachment.providerId,
+					id: providerId,
 					modulePath,
 					configPath,
-					paths: cachePaths(agentDir, attachment.providerId),
-					policy: attachment.policy,
+					paths: cachePaths(agentDir, providerId),
+					policy: overrides.get(providerId)?.policy ?? POLICY_DEFAULTS,
 					hasUsageSeam: true,
 					runnerPath,
 					hostAliases,
@@ -602,7 +604,7 @@ export default async function quotaProvidersExtension(pi: ExtensionAPI): Promise
 			if (parts[0] === "bypass") {
 				const allowed = providerRecords.filter((record) => record.policy.bypassAllowed);
 				if (providerRecords.length === 0) {
-					ctx.ui.notify("No quota providers configured — quota bypass is unavailable.", "warning");
+					ctx.ui.notify("No quota providers attached. Quota bypass is unavailable.", "warning");
 					return;
 				}
 				if (allowed.length === 0) {
@@ -627,7 +629,7 @@ export default async function quotaProvidersExtension(pi: ExtensionAPI): Promise
 			}
 
 			if (providerRecords.length === 0) {
-				ctx.ui.notify("No quota providers configured.");
+				ctx.ui.notify("No quota providers attached.");
 				return;
 			}
 			const record = providerIdToRecord.get(ctx.model?.provider ?? "");

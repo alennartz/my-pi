@@ -188,9 +188,12 @@ Scripts belong to their conversation and do not consume a shared response queue.
 
 ## Quota attachments
 
-Quota attachments enforce usage policy for providers that already exist in pi.
-They do not register providers or discover model catalogs. Create
-`~/.pi/agent/quota-providers.json` to attach a usage source to a provider ID:
+Quota attachments enforce usage policy for existing Pi providers.
+They do not register providers or discover model catalogs. At session start,
+the quota extension attaches package sources to matching Pi provider IDs.
+No config file is needed to use the defaults.
+
+Use `~/.pi/agent/quota-providers.json` to override policy or supply source settings:
 
 ```json
 {
@@ -206,10 +209,9 @@ They do not register providers or discover model catalogs. Create
 }
 ```
 
-The top-level `providers` value must be an object. Each key is an existing pi
-provider ID. The matching quota source is discovered from installed pi packages.
-Other fields pass to that source unchanged. A provider block enables its
-attachment unless `enabled` is `false`. A missing config file enables none.
+The top-level `providers` value must be an object. Each key is a Pi provider ID.
+Other fields pass to the matching source unchanged. To skip a source, set
+`"enabled": false` for its provider ID. An omitted provider uses the defaults.
 
 If you used a `module` field, remove it. It no longer selects a source. The
 extension warns when it finds the old field. Register custom sources in a pi
@@ -223,9 +225,10 @@ Policy fields have these defaults:
 - `maxPollSeconds` defaults to `300`.
 - `enforceHardCap` defaults to `false`.
 
-Malformed JSON and malformed attachments are skipped with warnings. Set
-`PI_CODING_AGENT_DIR` to move the config file and its cache. The extension
-stores state under
+The default policy can block requests that exceed the soft cap.
+If the JSON or a provider block is malformed, the extension warns and uses defaults
+where no valid override exists. Set `PI_CODING_AGENT_DIR` to move the config file
+and its cache. The extension stores state under
 `<agentDir>/cache/quota-providers/<provider-id>/`.
 
 Sessions in one process share one in-flight usage poll per provider and agent directory.
@@ -262,7 +265,7 @@ premium model IDs from catalog prices.
 window for the active `openai` OAuth app. It uses the undocumented ChatGPT
 app-usage endpoint. It does not require the Codex CLI or register a provider.
 
-Attach it to `openai` and set an API-dollar budget for every reported window:
+Set an API-dollar budget for every reported window under `openai`:
 
 ```json
 {
@@ -303,21 +306,11 @@ If your agent directory differs from `~/.pi/agent`, replace the path above.
 
 ### Built-in GitHub Copilot quota source
 
-Add a `github-copilot` block to `~/.pi/agent/quota-providers.json`:
-
-```json
-{
-  "providers": {
-    "github-copilot": {}
-  }
-}
-```
-
-The built-in source reads the GitHub Copilot OAuth login from
-`<agentDir>/auth.json`. It queries Copilot's account-usage endpoint and reports
-AI-credit usage as a calendar-month dollar quota. It requires token-based
-AI-credit billing. Legacy premium-request billing and Enterprise logins are
-unsupported.
+Sign in to Pi's `github-copilot` provider. No quota config entry is required.
+The source reads the GitHub Copilot OAuth login from `<agentDir>/auth.json`.
+It reports AI-credit usage as a calendar-month dollar quota. It requires
+token-based AI-credit billing. It does not support legacy premium-request billing
+or Enterprise logins.
 
 ### Register a quota source
 
@@ -334,13 +327,11 @@ A pi package registers sources by provider ID in its `package.json`:
 }
 ```
 
-Install the package with pi, then add a `my-provider` block to
-`quota-providers.json`. Paths are relative to the package root and must stay
-inside it. The package must also expose at least one enabled pi extension,
-skill, prompt, or theme. Pi does not recognize `quotaProviders` as a native
-resource type. The quota extension finds packages through their other resources,
-as subagent discovery does for `pi.agents`. A package supplied only through
-`pi -e` is not included in this discovery.
+Install the package with Pi. The source attaches when Pi has a registered
+provider with the same ID. Paths are relative to the package root and must stay
+inside it. A quota-only package needs no extension, skill, prompt, or theme.
+If a package also supplies those resources, at least one must be enabled.
+Discovery does not include packages supplied only through `pi -e`.
 
 Project packages participate only when pi trusts the project. A project source
 replaces a user-package source for the same provider ID. Conflicting sources

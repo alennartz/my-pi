@@ -243,12 +243,12 @@ transcript-scoped response selection, streaming, usage, and cancellation
 ### Quota Providers
 
 Quota-only extension. Pi packages register quota-source modules by provider ID
-in `pi.quotaProviders`. Configuration opts existing providers in and supplies
-policy and source settings. The extension discovers package registrations at
-session start and loads selected modules through jiti. The core polls usage,
-stores snapshots and model-limit membership, tracks local ledger spend, and
-applies quota decisions at the provider stream boundary. It does not discover
-models, manage provider tokens, register providers, or rewrite retry errors.
+in `pi.quotaProviders`. At session start, the extension discovers those
+registrations and loads sources for matching Pi providers through jiti. Optional
+configuration supplies policy overrides, source settings, and opt-outs. The core
+polls usage, stores snapshots and model-limit membership, tracks local ledger
+spend, and applies quota decisions at the provider stream boundary. It does not
+discover models, manage provider tokens, register providers, or rewrite retry errors.
 
 **Responsibilities:** trusted package source discovery, attachment parsing and
 policy defaults, one in-flight poll per provider cache per process, atomic cache
