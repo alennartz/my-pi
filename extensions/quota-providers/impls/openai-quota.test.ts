@@ -5,12 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applicableSnapshots, effectiveSpend } from "../lib/quota.js";
 import source from "./openai-quota.js";
 
-const APP_ID = "pi-test-app";
 const BACKEND_ACCOUNT = "test-account";
-const APP_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage/chatpass/apps";
+const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const TOKEN_URL = "https://auth.openai.com/oauth/token";
 const WEEK_SECONDS = 604_800;
 const FIVE_HOURS_SECONDS = 18_000;
+const NOW = Date.UTC(2026, 11, 9, 3, 0);
 
 let agentDir: string;
 let credentialFile: string;
@@ -37,16 +37,14 @@ function usageWindow(seconds = WEEK_SECONDS, used = 40) {
 	return {
 		used_percent: used,
 		limit_window_seconds: seconds,
-		reset_at: Math.floor(Date.now() / 1000) + 3600,
+		reset_at: NOW / 1000 + 3600,
 	};
 }
 
-function appResponse(windows: unknown[] = [usageWindow()]): Response {
+function usageResponse(primary = usageWindow(), secondary: ReturnType<typeof usageWindow> | null = null): Response {
 	return Response.json({
-		items: [
-			{ id: "another-app", windows: [usageWindow(WEEK_SECONDS, 99)] },
-			{ id: APP_ID, allowed_usage_percent: 50, windows },
-		],
+		rate_limit: { primary_window: primary, secondary_window: secondary },
+		items: [{ id: "unrelated-app", windows: [usageWindow(WEEK_SECONDS, 1)] }],
 	});
 }
 
@@ -58,16 +56,17 @@ function authToken(accountId: string): string {
 
 const settings = { windowBudgets: { [WEEK_SECONDS]: 100, [FIVE_HOURS_SECONDS]: 20 } };
 
-describe("OpenAI app quota source", () => {
+describe("OpenAI account quota source", () => {
 	beforeEach(() => {
+		vi.spyOn(Date, "now").mockReturnValue(NOW);
 		agentDir = mkdtempSync(join(tmpdir(), "openai-quota-test-"));
 		credentialFile = join(agentDir, "quota-credentials", "openai-codex", "auth.json");
 		vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
 		saveJson(join(agentDir, "auth.json"), {
-			openai: { type: "oauth", access: "openai-access", refresh: "openai-refresh", expires: Date.now() + 3_600_000, clientId: APP_ID },
+			openai: { type: "oauth", access: "openai-access", refresh: "openai-refresh", expires: Date.now() + 3_600_000 },
 		});
 		saveBackendCredential();
-		vi.stubGlobal("fetch", vi.fn(async () => appResponse()));
+		vi.stubGlobal("fetch", vi.fn(async () => usageResponse()));
 	});
 
 	afterEach(() => {
@@ -77,15 +76,15 @@ describe("OpenAI app quota source", () => {
 		rmSync(agentDir, { recursive: true, force: true });
 	});
 
-	it("maps the active app's reported windows to configured API-dollar budgets", async () => {
+	it("maps root account windows to configured API-dollar budgets", async () => {
 		const weekly = usageWindow(WEEK_SECONDS, 40);
 		const fiveHours = usageWindow(FIVE_HOURS_SECONDS, 25);
 		vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-			expect(String(input)).toBe(APP_USAGE_URL);
+			expect(String(input)).toBe(USAGE_URL);
 			expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer backend-access");
 			expect(new Headers(init?.headers).get("ChatGPT-Account-Id")).toBe(BACKEND_ACCOUNT);
 			expect(init?.redirect).toBe("error");
-			return appResponse([weekly, fiveHours]);
+			return usageResponse(weekly, fiveHours);
 		}));
 
 		const before = Date.now();
@@ -109,18 +108,37 @@ describe("OpenAI app quota source", () => {
 	});
 
 	it("rejects a missing budget rather than silently dropping a reported window", async () => {
-		vi.stubGlobal("fetch", vi.fn(async () => appResponse([usageWindow(), usageWindow(FIVE_HOURS_SECONDS)])));
+		vi.stubGlobal("fetch", vi.fn(async () => usageResponse(usageWindow(), usageWindow(FIVE_HOURS_SECONDS))));
 		await expect(source.getUsage({ settings: { windowBudgets: { [WEEK_SECONDS]: 100 } } }))
 			.rejects.toThrow(String(FIVE_HOURS_SECONDS));
 	});
 
+	it("uses weekly root usage without requiring a normal app login or a second window", async () => {
+		rmSync(join(agentDir, "auth.json"));
+		vi.stubGlobal("fetch", vi.fn(async () => usageResponse(usageWindow(WEEK_SECONDS, 76))));
+		const result = await source.getUsage({ settings: { windowBudgets: { [WEEK_SECONDS]: 420 } } });
+		expect(result.snapshots).toHaveLength(1);
+		expect(result.snapshots[0].spend).toBeCloseTo(319.2);
+	});
+
+	it("accepts an absent primary window when a secondary window is reported", async () => {
+		vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+			rate_limit: { secondary_window: usageWindow() },
+		})));
+		const result = await source.getUsage({ settings });
+		expect(result.snapshots).toHaveLength(1);
+		expect(result.snapshots[0].spend).toBe(40);
+	});
+
 	it.each([
-		["no matching app", { items: [{ id: "someone-else", windows: [usageWindow()] }] }],
-		["ambiguous app", { items: [{ id: APP_ID, windows: [usageWindow()] }, { id: APP_ID, windows: [usageWindow()] }] }],
-		["missing windows", { items: [{ id: APP_ID, windows: [] }] }],
-		["invalid usage", { items: [{ id: APP_ID, windows: [{ ...usageWindow(), used_percent: -1 }] }] }],
-		["expired window", { items: [{ id: APP_ID, windows: [{ ...usageWindow(), reset_at: 1 }] }] }],
-		["missing items", {}],
+		["missing rate limit", {}],
+		["null rate limit", { rate_limit: null }],
+		["missing windows", { rate_limit: {} }],
+		["null windows", { rate_limit: { primary_window: null, secondary_window: null } }],
+		["malformed secondary window", { rate_limit: { primary_window: usageWindow(), secondary_window: false } }],
+		["invalid usage", { rate_limit: { primary_window: { ...usageWindow(), used_percent: -1 } } }],
+		["expired window", { rate_limit: { primary_window: { ...usageWindow(), reset_at: 1 } } }],
+		["invalid duration", { rate_limit: { primary_window: { ...usageWindow(), limit_window_seconds: 0 } } }],
 	])("rejects %s", async (_name, payload) => {
 		vi.stubGlobal("fetch", vi.fn(async () => Response.json(payload)));
 		await expect(source.getUsage({ settings })).rejects.toThrow("openai quota:");
@@ -129,8 +147,8 @@ describe("OpenAI app quota source", () => {
 	it("rejects missing auth and bad configuration without sending a request", async () => {
 		const fetchMock = vi.mocked(fetch);
 		await expect(source.getUsage({ settings: {} })).rejects.toThrow("windowBudgets");
-		saveJson(join(agentDir, "auth.json"), { openai: { type: "api_key", key: "api-key" } });
-		await expect(source.getUsage({ settings })).rejects.toThrow("ChatGPT login");
+		rmSync(credentialFile);
+		await expect(source.getUsage({ settings })).rejects.toThrow("Codex OAuth credential is missing");
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
@@ -140,7 +158,7 @@ describe("OpenAI app quota source", () => {
 		rmSync(credentialFile);
 		vi.stubGlobal("fetch", vi.fn(async () => new Response("private upstream content", { status: 401 })));
 		await expect(source.getUsage({ settings: { ...settings, credentialPath: customPath } }))
-			.rejects.toThrow("app usage request failed (401)");
+			.rejects.toThrow(/^openai quota: account usage request failed \(401\)$/);
 	});
 
 	it("refreshes and persists an expired isolated credential before fetching usage", async () => {
@@ -154,9 +172,9 @@ describe("OpenAI app quota source", () => {
 				refreshUsed = true;
 				return Response.json({ access_token: newAccess, refresh_token: "rotated-refresh", expires_in: 3600 });
 			}
-			expect(String(input)).toBe(APP_USAGE_URL);
+			expect(String(input)).toBe(USAGE_URL);
 			expect(new Headers(init?.headers).get("Authorization")).toBe(`Bearer ${newAccess}`);
-			return appResponse();
+			return usageResponse();
 		}));
 
 		const results = await Promise.all([source.getUsage({ settings }), source.getUsage({ settings })]);

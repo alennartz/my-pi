@@ -269,15 +269,16 @@ Built-in quota-source modules loaded by the Quota Providers extension. The
 DevPass source reads LLM Gateway usage and catalog data for an `llmgateway`
 attachment. It reports the monthly window from `billingCycleAnchor` and an
 independent `premium-weekly` limit when the account provides one. The OpenAI
-source reads app-specific ChatGPT windows and maps their usage percentages to
-configured API-dollar budgets. The Copilot source reads the `github-copilot`
-account's AI-credit usage and reports its calendar-month limit.
+source reads root Codex account primary and secondary usage windows and maps
+their usage percentages to configured API-dollar budgets. The Copilot source
+reads the `github-copilot` account's AI-credit usage and reports its
+calendar-month limit.
 
 **Responsibilities:** provider-specific usage requests, billing-window
 interpretation, credential loading, and model-to-limit membership mapping
 
 **Dependencies:** Quota Providers (typed source seam), LLM Gateway usage and
-catalog endpoints, `LLMGATEWAY_API_KEY`, ChatGPT app and GitHub Copilot
+catalog endpoints, `LLMGATEWAY_API_KEY`, Codex account and GitHub Copilot
 usage endpoints, and pi OAuth credentials
 
 **Files:**

@@ -251,11 +251,14 @@ timestamp for a known monthly renewal, or a `$ENV_VAR` reference to that value.
 The source uses this anchor to calculate the monthly window. If the account
 has a premium pool, the source reports a separate `premium-weekly` limit.
 
-### Built-in OpenAI app quota source
+### Built-in OpenAI account quota source
 
-`extensions/quota-providers/impls/openai-quota.ts` reads the ChatGPT usage
-window for the active `openai` OAuth app. It uses the undocumented ChatGPT
-app-usage endpoint. It does not require the Codex CLI or register a provider.
+`extensions/quota-providers/impls/openai-quota.ts` reads shared Codex account
+usage from `https://chatgpt.com/backend-api/wham/usage`. This endpoint is
+undocumented. The source reads `rate_limit.primary_window` and
+`rate_limit.secondary_window` when present. It does not read app-specific
+usage, additional model-specific pools, or API-key billing.
+It does not require the Codex CLI or register a provider.
 
 Set an API-dollar budget for every reported window under `openai`:
 
@@ -280,22 +283,28 @@ Budgets represent API-dollar equivalents, not charges. The source multiplies
 each window's reported usage percentage by its configured budget. Between
 polls, the quota ledger adds pi's estimated API-dollar cost. Those estimates
 can differ from OpenAI's subscription metering and reconcile at the next poll.
-The source uses app windows only. OpenAI does not document how those windows
-reflect usage by other apps.
+The account meter includes usage outside the current Pi app. It is not a
+universal meter for every OpenAI product. Existing app-specific cache data
+remains visible until a successful poll replaces it. After updating, reload
+Pi and allow `maxPollSeconds` to elapse before checking `/quota` again.
 
-The active `openai` ChatGPT login must be stored in `<agentDir>/auth.json`.
-The source reads a separate `openai-codex` OAuth credential from
+The source does not read the normal `openai` login or its `clientId`.
+It reads a separate `openai-codex` OAuth credential from
 `<agentDir>/quota-credentials/openai-codex/auth.json` and refreshes it when
 needed. Set `credentialPath` to use a different auth file; a leading `~/` is
-expanded. Both logins must use the same ChatGPT account and workspace. Keep
-the credential file private. To sign in or reconnect without changing your
-normal pi model list, use an isolated agent directory:
+expanded. Sign in to the ChatGPT account and workspace whose quota you want
+to track. If the model provider uses ChatGPT OAuth, use the same account and
+workspace for both logins. Keep the credential file private and writable by
+the Pi user. To sign in or reconnect without changing your normal Pi model
+list, use an isolated agent directory:
 
 ```sh
 PI_CODING_AGENT_DIR="$HOME/.pi/agent/quota-credentials/openai-codex" pi auth login openai-codex
 ```
 
 If your agent directory differs from `~/.pi/agent`, replace the path above.
+For a headless machine, add `--no-browser` and complete device login in a
+private interactive terminal. Do not share device codes or tokens.
 
 ### Built-in GitHub Copilot quota source
 
