@@ -72,5 +72,6 @@ export interface QuotaPolicy {
 	bypassAllowed: boolean;
 	lookaheadHours: number;
 	maxPollSeconds: number;
+	enforceSoftCap: boolean;
 	enforceHardCap: boolean;
 }

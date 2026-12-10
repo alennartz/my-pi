@@ -26,6 +26,7 @@ const POLICY_KEYS = new Set([
 	"bypassAllowed",
 	"lookaheadHours",
 	"maxPollSeconds",
+	"enforceSoftCap",
 	"enforceHardCap",
 ]);
 

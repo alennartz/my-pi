@@ -42,7 +42,7 @@ function status(
 	if (options.ledger) {writeFileSync(paths.ledger, options.ledger.map((entry) => JSON.stringify(entry)).join("\n"));}
 	const record: ProviderRecord = {
 		id: "test", modulePath: "", configPath: "", paths, hasUsageSeam: true,
-		policy: { bypassAllowed: true, lookaheadHours: 0, maxPollSeconds: 300, enforceHardCap: false },
+		policy: { bypassAllowed: true, lookaheadHours: 0, maxPollSeconds: 300, enforceSoftCap: true, enforceHardCap: false },
 	};
 	const setStatus = vi.fn((_key: string, _line: string | undefined) => {});
 	const sessionManager = { getCwd: () => dir };

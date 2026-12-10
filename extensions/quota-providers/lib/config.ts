@@ -11,6 +11,7 @@ export const POLICY_KEYS = [
 	"bypassAllowed",
 	"lookaheadHours",
 	"maxPollSeconds",
+	"enforceSoftCap",
 	"enforceHardCap",
 ] as const;
 
@@ -18,6 +19,7 @@ export const POLICY_DEFAULTS: QuotaPolicy = {
 	bypassAllowed: true,
 	lookaheadHours: 6,
 	maxPollSeconds: 300,
+	enforceSoftCap: true,
 	enforceHardCap: false,
 };
 

@@ -27,7 +27,7 @@ export function decideBlock(args: {
     return { blocked: true, kind: "hard", message };
   }
 
-  if (verdict.state === "soft-exceeded" && !bypassActive) {
+  if (verdict.state === "soft-exceeded" && policy.enforceSoftCap && !bypassActive) {
     const dateStr = verdict.daysAhead > 0 ? ` (spending at ${formatDate(verdict.daysAhead)}'s budget)` : "";
     const bypassHint = policy.bypassAllowed ? " — run /quota bypass on to continue" : "";
     const message =

@@ -80,6 +80,7 @@ describe("quota runner usage source contract", () => {
 			bypassAllowed: false,
 			lookaheadHours: 12,
 			maxPollSeconds: 60,
+			enforceSoftCap: false,
 			enforceHardCap: true,
 			budget: { amount: 42 },
 		} } }));

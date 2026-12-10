@@ -28,6 +28,7 @@ const DEFAULT_POLICY: QuotaPolicy = {
   bypassAllowed: true,
   lookaheadHours: 6,
   maxPollSeconds: 300,
+  enforceSoftCap: true,
   enforceHardCap: false,
 };
 

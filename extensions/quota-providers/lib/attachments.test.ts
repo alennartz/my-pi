@@ -28,6 +28,7 @@ describe("quota attachment configuration", () => {
 				bypassAllowed: false,
 				lookaheadHours: 12,
 				maxPollSeconds: 60,
+				enforceSoftCap: true,
 				enforceHardCap: true,
 			},
 			settings: { billingCycleAnchor: "2025-01-15T00:00:00Z" },

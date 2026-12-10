@@ -211,12 +211,32 @@ The extension passes fields other than policy fields to the source. Remove
 any legacy `module` field. The package registration now selects the source.
 Run `/reload` or restart Pi to apply policy changes.
 
+For progress-only soft quota tracking, set `enforceSoftCap` to `false` for the
+provider. This keeps quota polling, usage accounting, progress bars, pace
+markers, and `/quota` status active without requiring `/quota bypass on`:
+
+```json
+{
+  "providers": {
+    "github-copilot": {
+      "enforceSoftCap": false
+    }
+  }
+}
+```
+
+Unlike `enabled: false`, this option disables only soft-cap enforcement.
+`enforceHardCap` remains independent. When `enforceHardCap` is `true`, quota
+exhaustion still blocks requests, even with soft-cap enforcement disabled or
+session-tree bypass active. Both enforcement flags affect blocking, not quota status.
+
 | Field | Default | Effect |
 | --- | --- | --- |
 | `enabled` | `true` | Set to `false` to skip the quota source without disabling the Pi provider. |
 | `bypassAllowed` | `true` | Allows `/quota bypass on` to bypass the soft cap for the current session and its subagents. |
 | `lookaheadHours` | `6` | The soft cap uses the spending pace this many hours ahead. |
 | `maxPollSeconds` | `300` | Cached usage can trigger a new poll after this many seconds. Missing data and expired windows can also trigger polls. |
+| `enforceSoftCap` | `true` | Set to `false` to stop soft limits from blocking requests while keeping quota tracking and status active. |
 | `enforceHardCap` | `false` | Set to `true` to block requests at quota exhaustion. Bypass does not override this cap. |
 
 **The default policy can block requests above the soft cap.** If the JSON or

@@ -26,6 +26,7 @@ describe("parseQuotaAttachments", () => {
 			bypassAllowed: true,
 			lookaheadHours: 6,
 			maxPollSeconds: 300,
+			enforceSoftCap: true,
 			enforceHardCap: false,
 		});
 	});
@@ -36,6 +37,7 @@ describe("parseQuotaAttachments", () => {
 				bypassAllowed: false,
 				lookaheadHours: 12,
 				maxPollSeconds: 60,
+				enforceSoftCap: false,
 				enforceHardCap: true,
 			},
 		});
@@ -44,6 +46,7 @@ describe("parseQuotaAttachments", () => {
 			bypassAllowed: false,
 			lookaheadHours: 12,
 			maxPollSeconds: 60,
+			enforceSoftCap: false,
 			enforceHardCap: true,
 		});
 	});
@@ -55,6 +58,7 @@ describe("parseQuotaAttachments", () => {
 				bypassAllowed: false,
 				lookaheadHours: 12,
 				maxPollSeconds: 60,
+				enforceSoftCap: false,
 				enforceHardCap: true,
 				enabled: true,
 				endpoint: "https://example.com",
@@ -67,6 +71,17 @@ describe("parseQuotaAttachments", () => {
 		expect(warnings[0]).toMatch(/myProvider.*module/i);
 
 		expect(settings).toEqual({ endpoint: "https://example.com", resourceGroup: "my-rg" });
+	});
+
+	it.each([true, false, "false", 0, null])("resolves enforceSoftCap %j as a provider policy", (value) => {
+		const { attachments } = parseQuotaAttachments(makeRaw({
+			configured: { enforceSoftCap: value },
+			other: {},
+		}));
+		expect(attachments[0].policy.enforceSoftCap).toBe(value !== false);
+		expect(attachments[0].enabled).toBe(true);
+		expect(attachments[0].settings).not.toHaveProperty("enforceSoftCap");
+		expect(attachments[1].policy.enforceSoftCap).toBe(true);
 	});
 
 	it("accepts source settings without a module", () => {

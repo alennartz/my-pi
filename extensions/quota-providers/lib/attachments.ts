@@ -71,6 +71,10 @@ export function parseQuotaAttachments(raw: string): ParsedQuotaAttachments {
 				typeof entry.maxPollSeconds === "number"
 					? entry.maxPollSeconds
 					: POLICY_DEFAULTS.maxPollSeconds,
+			enforceSoftCap:
+				typeof entry.enforceSoftCap === "boolean"
+					? entry.enforceSoftCap
+					: POLICY_DEFAULTS.enforceSoftCap,
 			enforceHardCap:
 				typeof entry.enforceHardCap === "boolean"
 					? entry.enforceHardCap

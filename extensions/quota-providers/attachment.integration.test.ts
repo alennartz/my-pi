@@ -147,6 +147,33 @@ describe("quota attachments through the provider registry", () => {
 		expect(() => stream(registry, id)).toThrow(/quota soft cap exceeded/i);
 	});
 
+	it("tracks spend and polls with soft enforcement disabled without enabling bypass", async () => {
+		const { id, registry, events, ctx, cacheDir, commands } = await setup(
+			"native", [snapshot(6)], {}, true,
+			{ enforceSoftCap: false, bypassAllowed: false }, undefined, { hostImport: "mjs" },
+		);
+		ctx.hasUI = true;
+		expect(stream(registry, id)).toBe("native-result");
+		await events.get("message_end")?.({ message: {
+			role: "assistant", provider: id, model: "standard", timestamp: Date.now(), usage: { cost: { total: 1 } },
+		} }, ctx);
+		await commands.get("quota").handler("", ctx);
+		const status = stripVTControlCharacters(ctx.ui.notify.mock.lastCall?.[0]);
+		expect(status).toContain("$7/$10");
+		expect(status).toContain("soft cap");
+		expect(status).not.toContain("bypassed");
+		expect(stream(registry, id)).toBe("native-result");
+
+		const usagePath = join(cacheDir, "usage.json");
+		rmSync(usagePath);
+		await events.get("model_select")?.({ model: ctx.model }, ctx);
+		await vi.waitFor(() => {
+			expect(stripVTControlCharacters(ctx.ui.setStatus.mock.lastCall?.[1] ?? "")).toContain("$12/$100");
+		}, { timeout: 10_000 });
+		expect(JSON.parse(readFileSync(usagePath, "utf8")).snapshots[0].spend).toBe(12);
+		expect(stream(registry, id)).toBe("native-result");
+	});
+
 	it("honors an explicit opt-out", async () => {
 		const { id, registry } = await setup("native", [snapshot(10)], {}, true, { enabled: false });
 		expect(stream(registry, id)).toBe("native-result");
@@ -229,8 +256,8 @@ describe("quota attachments through the provider registry", () => {
 		expect(stream(registry, id, "standard")).toBe("native-result");
 	});
 
-	it("shows a colored pace bar in the footer and /quota", async () => {
-		const { commands, ctx } = await setup("native", [snapshot(6)]);
+	it.each([true, false])("shows a colored pace bar in the footer and /quota with enforceSoftCap %s", async (enforceSoftCap) => {
+		const { commands, ctx } = await setup("native", [snapshot(6)], {}, true, { enforceSoftCap });
 		ctx.hasUI = true;
 		await commands.get("quota").handler("", ctx);
 		const [key, footer] = ctx.ui.setStatus.mock.lastCall ?? [];

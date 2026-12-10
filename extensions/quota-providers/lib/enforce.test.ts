@@ -16,6 +16,7 @@ function makePolicy(overrides: Partial<QuotaPolicy> = {}): QuotaPolicy {
     bypassAllowed: true,
     lookaheadHours: 24,
     maxPollSeconds: 300,
+    enforceSoftCap: true,
     enforceHardCap: true,
     ...overrides,
   };
@@ -37,6 +38,34 @@ describe("decideBlock", () => {
       verdict: makeVerdict("soft-exceeded"),
       policy: makePolicy(),
       bypassActive: true,
+    });
+    expect(result.blocked).toBe(false);
+  });
+
+  it.each([false, true])("allows soft-exceeded with enforcement disabled and bypassAllowed %s", (bypassAllowed) => {
+    const result = decideBlock({
+      verdict: makeVerdict("soft-exceeded"),
+      policy: makePolicy({ enforceSoftCap: false, bypassAllowed }),
+      bypassActive: false,
+    });
+    expect(result.blocked).toBe(false);
+  });
+
+  it.each([false, true])("keeps hard enforcement independent of soft enforcement with bypass %s", (bypassActive) => {
+    const result = decideBlock({
+      verdict: makeVerdict("hard-exceeded"),
+      policy: makePolicy({ enforceSoftCap: false, enforceHardCap: true }),
+      bypassActive,
+    });
+    expect(result.blocked).toBe(true);
+    if (result.blocked) {expect(result.kind).toBe("hard");}
+  });
+
+  it("allows exhausted quota when both caps are advisory", () => {
+    const result = decideBlock({
+      verdict: makeVerdict("hard-exceeded"),
+      policy: makePolicy({ enforceSoftCap: false, enforceHardCap: false }),
+      bypassActive: false,
     });
     expect(result.blocked).toBe(false);
   });
