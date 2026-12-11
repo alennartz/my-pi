@@ -150,7 +150,7 @@ function buildFooterLine(
 	let status = "";
 	if (verdict.state === "hard-exceeded") {status = " · HARD CAP";}
 	else if (bypassActive) {status = " · bypassed";}
-	else if (verdict.state === "soft-exceeded") {status = " · soft cap";}
+	else if (verdict.state === "soft-exceeded" && record.policy.enforceSoftCap) {status = " · soft cap";}
 
 	return formatQuotaProgress(snapshot, spend, now, status);
 }

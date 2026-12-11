@@ -228,7 +228,9 @@ markers, and `/quota` status active without requiring `/quota bypass on`:
 Unlike `enabled: false`, this option disables only soft-cap enforcement.
 `enforceHardCap` remains independent. When `enforceHardCap` is `true`, quota
 exhaustion still blocks requests, even with soft-cap enforcement disabled or
-session-tree bypass active. Both enforcement flags affect blocking, not quota status.
+session-tree bypass active. With soft-cap enforcement disabled, the footer and
+`/quota` omit the `soft cap` label. Progress bars and pace colors stay active.
+Hard-cap status remains independent of enforcement.
 
 | Field | Default | Effect |
 | --- | --- | --- |

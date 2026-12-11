@@ -160,7 +160,7 @@ describe("quota attachments through the provider registry", () => {
 		await commands.get("quota").handler("", ctx);
 		const status = stripVTControlCharacters(ctx.ui.notify.mock.lastCall?.[0]);
 		expect(status).toContain("$7/$10");
-		expect(status).toContain("soft cap");
+		expect(status).not.toContain("soft cap");
 		expect(status).not.toContain("bypassed");
 		expect(stream(registry, id)).toBe("native-result");
 
@@ -266,6 +266,7 @@ describe("quota attachments through the provider registry", () => {
 			expect(["\u001b[33m", "\u001b[93m"].some((code) => line.includes(code))).toBe(true);
 			expect(line).toMatch(/\[[^\]]*│[^\]]*\]/);
 			expect(stripVTControlCharacters(line)).toContain("$6/$10");
+			expect(stripVTControlCharacters(line).includes("soft cap")).toBe(enforceSoftCap);
 		}
 	});
 
