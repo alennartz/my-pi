@@ -1,9 +1,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { QuestionOutcome, QuestionTranscript } from "@pimote/sdk";
 import { Type } from "typebox";
 import { registerLooseTool } from "../../lib/tool-args.ts";
 import { showAskUser } from "../../lib/components/ask-user.ts";
-import type { AskUserOption } from "../../lib/components/ask-user.ts";
+import type { AskUserOption, QuestionOutcome, QuestionTranscript } from "../../lib/components/ask-user.ts";
 
 interface QuestionDetails {
 	question?: QuestionTranscript;

@@ -1,5 +1,5 @@
-import type { QuestionOutcome, QuestionSelectOptions } from "@pimote/sdk";
 import { describe, expect, it, vi } from "vitest";
+import type { QuestionOutcome, QuestionSelectOptions } from "../../lib/components/ask-user.ts";
 import askUser from "./index.ts";
 
 function setup() {

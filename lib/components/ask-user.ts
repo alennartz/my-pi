@@ -1,6 +1,5 @@
 import type { ExtensionContext, ExtensionUIDialogOptions } from "@earendil-works/pi-coding-agent";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import type { QuestionOutcome, QuestionSelectOptions } from "@pimote/sdk";
 import { Input, matchesKey, Key, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Component, Focusable, TUI } from "@earendil-works/pi-tui";
 
@@ -28,6 +27,29 @@ export interface AskUserResult {
 	index: number;
 	label: string;
 	annotation?: string;
+}
+
+export type QuestionOutcome =
+	| {
+		kind: "shared";
+		choices: readonly {
+			answer: string;
+			optionIndex?: number;
+			votes: readonly { username: string; note?: string }[];
+		}[];
+	}
+	| { kind: "solo"; answer: string; optionIndex?: number; note?: string }
+	| { kind: "cancelled" };
+
+export interface QuestionTranscript {
+	title: string;
+	outcome: QuestionOutcome;
+}
+
+export interface QuestionSelectOptions {
+	allowCustomAnswer?: boolean;
+	collectVotes: true;
+	onQuestionResult?: (outcome: QuestionOutcome) => void;
 }
 
 // Component
