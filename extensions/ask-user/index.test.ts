@@ -1,3 +1,4 @@
+import type { QuestionOutcome, QuestionSelectOptions } from "@pimote/sdk";
 import { describe, expect, it, vi } from "vitest";
 import askUser from "./index.ts";
 
@@ -16,6 +17,19 @@ const params = {
 	title: "Choose",
 	options: [{ label: "Continue" }, { label: "Stop", description: "End the task" }],
 };
+
+function selectWithOutcome(answer: string | undefined, outcome: QuestionOutcome) {
+	return {
+		hasUI: true,
+		ui: {
+			custom: vi.fn().mockResolvedValue(undefined),
+			async select(_title: string, _choices: string[], options: QuestionSelectOptions) {
+				options.onQuestionResult?.(outcome);
+				return answer;
+			},
+		},
+	};
+}
 
 describe("ask_user tool", () => {
 	it("marks itself model-only and refuses execution without UI", async () => {
@@ -50,6 +64,60 @@ describe("ask_user tool", () => {
 		const result = await tool.execute("call-1", params, undefined, undefined, ctx);
 		expect(result.content[0].text).toBe(answer);
 		expect(result.details.answer).toBe(answer);
+		expect(result.details).not.toHaveProperty("question");
+	});
+
+	it("records shared choices and their voters without changing the model-facing tally", async () => {
+		const tool = setup();
+		const preset = "2. Stop — End the task";
+		const tally = '{"counts":{"2. Stop — End the task":3}}';
+		const ctx = selectWithOutcome(tally, {
+			kind: "shared",
+			choices: [
+				{ answer: preset, optionIndex: 1, votes: [{ username: "Ava" }, { username: "Bo", note: "Archive first" }] },
+				{ answer: preset, votes: [{ username: "Cai" }] },
+			],
+		});
+
+		const result = await tool.execute("call-1", params, undefined, undefined, ctx);
+		expect(result.content[0].text).toBe(tally);
+		expect(result.details.answer).toBe(tally);
+		expect(result.details.question).toEqual({
+			title: params.title,
+			outcome: {
+				kind: "shared",
+				choices: [
+					{ answer: "Stop", optionIndex: 1, votes: [{ username: "Ava" }, { username: "Bo", note: "Archive first" }] },
+					{ answer: preset, votes: [{ username: "Cai" }] },
+				],
+			},
+		});
+	});
+
+	it("records a solo preset label and note without changing the model-facing answer", async () => {
+		const tool = setup();
+		const answer = "1. Continue\nAnnotation: Keep the draft.";
+		const ctx = selectWithOutcome(answer, {
+			kind: "solo", answer: "1. Continue", optionIndex: 0, note: "Keep the draft.",
+		});
+
+		const result = await tool.execute("call-1", params, undefined, undefined, ctx);
+		expect(result.content[0].text).toBe(answer);
+		expect(result.details.answer).toBe(answer);
+		expect(result.details.question).toEqual({
+			title: params.title,
+			outcome: { kind: "solo", answer: "Continue", optionIndex: 0, note: "Keep the draft." },
+		});
+	});
+
+	it("records cancellation when the selector reports an outcome", async () => {
+		const tool = setup();
+		const outcome = { kind: "cancelled" } as const;
+		const ctx = selectWithOutcome(undefined, outcome);
+		const result = await tool.execute("call-1", params, undefined, undefined, ctx);
+		expect(result.content[0].text).toBe("User cancelled the selection.");
+		expect(result.details.cancelled).toBe(true);
+		expect(result.details.question).toEqual({ title: params.title, outcome });
 	});
 
 	it("returns cancellation when the user dismisses the prompt", async () => {

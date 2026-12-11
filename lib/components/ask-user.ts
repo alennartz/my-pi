@@ -1,5 +1,6 @@
 import type { ExtensionContext, ExtensionUIDialogOptions } from "@earendil-works/pi-coding-agent";
 import type { Theme } from "@earendil-works/pi-coding-agent";
+import type { QuestionOutcome, QuestionSelectOptions } from "@pimote/sdk";
 import { Input, matchesKey, Key, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Component, Focusable, TUI } from "@earendil-works/pi-tui";
 
@@ -241,6 +242,7 @@ export async function showAskUser(
 	ctx: ExtensionContext,
 	title: string,
 	options: AskUserOption[],
+	onQuestionResult?: (outcome: QuestionOutcome) => void,
 ): Promise<AskUserResult | string | undefined> {
 	if (options.length === 0) {
 		throw new Error("showAskUser: options must not be empty");
@@ -294,9 +296,10 @@ export async function showAskUser(
 		return label;
 	});
 
-	const selectOptions: ExtensionUIDialogOptions & { allowCustomAnswer: boolean; collectVotes: boolean } = {
+	const selectOptions: ExtensionUIDialogOptions & QuestionSelectOptions = {
 		allowCustomAnswer: true,
 		collectVotes: true,
+		...(onQuestionResult && { onQuestionResult }),
 	};
 	return ctx.ui.select(title, selectLabels, selectOptions);
 }

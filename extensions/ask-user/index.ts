@@ -1,7 +1,26 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { QuestionOutcome, QuestionTranscript } from "@pimote/sdk";
 import { Type } from "typebox";
 import { registerLooseTool } from "../../lib/tool-args.ts";
 import { showAskUser } from "../../lib/components/ask-user.ts";
+import type { AskUserOption } from "../../lib/components/ask-user.ts";
+
+interface QuestionDetails {
+	question?: QuestionTranscript;
+}
+
+function useOptionLabels(outcome: QuestionOutcome, options: AskUserOption[]): QuestionOutcome {
+	function labelChoice<T extends { answer: string; optionIndex?: number }>(choice: T): T {
+		if (choice.optionIndex === undefined) {return choice;}
+		return { ...choice, answer: options[choice.optionIndex]?.label ?? choice.answer };
+	}
+
+	switch (outcome.kind) {
+		case "shared": return { ...outcome, choices: outcome.choices.map(labelChoice) };
+		case "solo": return labelChoice(outcome);
+		case "cancelled": return outcome;
+	}
+}
 
 export default function (pi: ExtensionAPI) {
 	pi.on("session_start", (_event, ctx) => {
@@ -39,19 +58,22 @@ function registerAskUser(pi: ExtensionAPI) {
 				);
 			}
 
-			const result = await showAskUser(ctx, params.title, params.options);
+			const transcript: QuestionDetails = {};
+			const result = await showAskUser(ctx, params.title, params.options, (outcome) => {
+				transcript.question = { title: params.title, outcome: useOptionLabels(outcome, params.options) };
+			});
 
 			if (result === undefined) {
 				return {
 					content: [{ type: "text" as const, text: "User cancelled the selection." }],
-					details: { cancelled: true },
+					details: { cancelled: true, ...transcript },
 				};
 			}
 
 			if (typeof result === "string") {
 				return {
 					content: [{ type: "text" as const, text: result }],
-					details: { answer: result },
+					details: { answer: result, ...transcript },
 				};
 			}
 
