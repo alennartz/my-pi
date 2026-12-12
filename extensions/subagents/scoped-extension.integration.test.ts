@@ -619,6 +619,34 @@ describe("parent notices", () => {
 		expect(notices[0][0].details.subagent.map((card: any) => card.data.result.path)).toEqual([["worker"], ["scout"]]);
 	});
 
+	it("keeps both result cards and the intervening board mention in a single batch", async () => {
+		const root = await rootSession();
+		await execute(root.tools, "subagent", { agents: [{ id: "scout", task: "look" }] }, root.ctx);
+		const scout = await childSession(managed.created[1]);
+		await root.handlers.get("agent_start")?.({ type: "agent_start" }, root.ctx);
+		root.pi.sendMessage.mockClear();
+
+		settleChild(root.worker, "worker answer");
+		await execute(scout.tools, "board_post", { message: "@parent checked both screens" }, scout.ctx);
+		settleChild(managed.created[1], "scout answer");
+		root.handlers.get("turn_end")?.({ type: "turn_end", outcome: "continue" }, root.ctx);
+
+		const notices = subagentNotices(root.pi);
+		expect(notices).toHaveLength(1);
+		const [[notice, options]] = notices;
+		expect(options).toEqual({ triggerTurn: false });
+		expect(notice.content).toMatch(/worker answer[\s\S]*<board_post[\s\S]*scout answer/);
+		const cards = root.provider.presenters.presentMessage({ ...notice, ownerPath: [] });
+		expect(cards).toMatchObject([
+			{ kind: "completion", data: { result: { path: ["worker"], output: "worker answer" } } },
+			{ kind: "completion", data: { result: { path: ["scout"], output: "scout answer" } } },
+		]);
+		expect(notice.details.noticeCount).toBe(3);
+		expect(notice.details.boardPosts).toMatchObject([
+			{ noticeIndex: 1, board: "downstream", author: "scout", message: "@parent checked both screens" },
+		]);
+	});
+
 	it("adds notices to a running parent turn at the next boundary without starting a turn", async () => {
 		const root = await rootSession();
 		await root.handlers.get("agent_start")?.({ type: "agent_start" }, root.ctx);

@@ -353,7 +353,7 @@ export class TurnCoordinator {
 		const deliveryId = randomUUID();
 		this.inFlight.set(deliveryId, { notices, mode });
 		const cards = notices.flatMap((notice) => notice.card ? [notice.card] : []);
-		const boardPosts = notices.flatMap((notice) => notice.post ? [notice.post] : []);
+		const boardPosts = notices.flatMap((notice, noticeIndex) => notice.post ? [{ ...notice.post, noticeIndex }] : []);
 		const ids = notices.flatMap((notice) => notice.settles?.ids ?? []);
 		const text = notices.map((notice) => notice.content).join("\n");
 		const content = ids.length > 0 ? text : truncateMiddle(text).content;
@@ -363,7 +363,7 @@ export class TurnCoordinator {
 			display: true,
 			details: {
 				...messageCardDetails(cards), subagentNoticeId: deliveryId, ...settlementReceiptDetails(content, ids),
-				...(boardPosts.length > 0 ? { boardPosts, boardPostsOnly: boardPosts.length === notices.length } : undefined),
+				...(boardPosts.length > 0 ? { boardPosts, boardPostsOnly: boardPosts.length === notices.length, noticeCount: notices.length } : undefined),
 			},
 		};
 		this.pi.sendMessage(message, mode === "trigger" ? { triggerTurn: true } : { triggerTurn: false });
