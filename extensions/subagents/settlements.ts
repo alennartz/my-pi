@@ -29,6 +29,7 @@ export interface SettlementLedgerHost {
 
 export type WaitResult = Readonly<{
 	interrupted: boolean;
+	error?: string;
 	statuses: readonly SubagentAgentStatus[];
 	/** Pending settlements this result reports in model-facing text. */
 	receipts: readonly string[];
@@ -39,7 +40,7 @@ export type RemovalAnswers = Readonly<{ answers: readonly Settlement[]; receipts
 export interface ChildWait {
 	readonly result: Promise<WaitResult>;
 	statuses(): readonly SubagentAgentStatus[];
-	interrupt(): void;
+	interrupt(error?: string): void;
 	cancel(): void;
 	onChange(listener: () => void): () => void;
 }
@@ -392,8 +393,8 @@ class ActiveWait implements ChildWait {
 		for (const listener of Array.from(this.listeners)) {listener();}
 	}
 
-	interrupt(): void {
-		if (!this.done) {this.finish(true, this.entries());}
+	interrupt(error?: string): void {
+		if (!this.done) {this.finish(true, this.entries(), error);}
 	}
 
 	cancel(): void {
@@ -411,11 +412,12 @@ class ActiveWait implements ChildWait {
 		});
 	}
 
-	private finish(interrupted: boolean, entries: readonly WaitEntry[]): void {
+	private finish(interrupted: boolean, entries: readonly WaitEntry[], error?: string): void {
 		this.done = true;
 		this.listeners.clear();
 		const result: WaitResult = {
 			interrupted,
+			...(error && { error }),
 			statuses: entries.map((entry) => entry.status),
 			receipts: entries.flatMap((entry) => entry.receipts ?? []),
 		};

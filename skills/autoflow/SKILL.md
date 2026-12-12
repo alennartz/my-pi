@@ -119,7 +119,7 @@ For each phase, spawn a single subagent using the `subagent` tool. Set the subag
 ```
 Read and follow the skill at `<resolved-absolute-path>` for topic `<topic>`.
 
-For clarification, use `board_post` on `local` to ask `@parent`. If blocked, use `board_wait({})` until answered. A timeout is not phase completion.
+For clarification, use `board_post` on `local` to ask `@parent`. If blocked, use `board_wait({})` and check what woke you before continuing.
 ```
 
 The skill-to-phase mapping:
@@ -140,7 +140,7 @@ The skill-to-phase mapping:
 
 After spawning a subagent, call `await_agents` to wait for completion.
 
-A `<board_post>` mention interrupts the wait. Answer phase questions from the plan, architecture, or brainstorm; ask the user for decisions those artifacts don’t settle. Post the answer on `downstream`, mentioning the phase agent by ID to wake it. Resume `await_agents` if its result is still outstanding.
+A `<board_post>` mention interrupts the wait. If the wait reports a possible deadlock instead, read the downstream board to identify the blocker. Answer phase questions from the plan, architecture, or brainstorm; ask the user for decisions those artifacts don’t settle. Post the answer on `downstream`, mentioning the phase agent by ID to wake it. Resume `await_agents` if its result is still outstanding.
 
 ### MANDATORY: Transition Validation
 

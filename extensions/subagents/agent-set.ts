@@ -875,7 +875,7 @@ export class SubagentManager {
 			const current = this.operationalFor(entry);
 			const lifecycle = current.state === "dead"
 				? {}
-				: { state: event.toolName === "board_wait" ? "waiting" as const : "running" as const, lastError: undefined };
+				: { state: "running" as const, lastError: undefined };
 			const next = operationalWith(current, {
 				...lifecycle,
 				lastActivity: `${event.toolName}(${summarizeArgs(isJsonObject(event.args) ? event.args : {})})`.replaceAll(/[\r\n]+/g, " "),
@@ -897,10 +897,6 @@ export class SubagentManager {
 		}
 
 		if (event.type === "tool_execution_end") {
-			if (event.toolName === "board_wait") {
-				const current = this.operationalFor(entry);
-				if (current.state === "waiting") {this.replaceOperational(entry, operationalWith(current, { state: "running" }));}
-			}
 			// Pi places nested model work on the direct tool result's `usage`.
 			// Nested execution events carry a parent id, while the enclosing result
 			// already contains their combined usage, so count only that outer result.

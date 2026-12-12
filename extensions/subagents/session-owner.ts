@@ -583,7 +583,7 @@ class SubagentSessionOwner {
 				onParentMessage: (post) => turns.queuePost("downstream", post),
 				onDiagnostic: (id, message) => turns.queueDiagnostic(id, message),
 			});
-			turns.bind(manager, registry);
+			turns.bind(manager, registry, ownerPath);
 			const managerControl = manager.createControl({
 				resurrect: (request) => this.resurrectThroughControl(request, ctx),
 				teardown: (ref) => this.teardownThroughControl(ref),
@@ -1035,7 +1035,7 @@ class SubagentSessionOwner {
 			label: "Await Agents",
 			exposure: "direct",
 			outputSchema: AwaitResultSchema,
-			description: "Wait for child results, optionally limited to named agents. A mention on either board interrupts the wait and follows the result.",
+			description: "Returns child results, optionally limited to named agents. A mention or possible deadlock interrupts the wait with current statuses; error explains a stalled or refused wait.",
 			promptSnippet: "Wait for delegated results rather than polling status.",
 			parameters: AwaitParamsSchema,
 			execute: async (toolCallId, params, signal, onUpdate) => this.runCardTool(toolCallId, signal, onUpdate, (progress) => this.awaitAgents(params, signal, progress)),

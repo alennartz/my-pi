@@ -1058,7 +1058,7 @@ describe("board_wait", () => {
 
 		const message = board === "local" ? "@worker check in" : "@parent check in";
 		await execute(sender.tools, "board_post", { message }, sender.ctx);
-		await expect(wait).resolves.toMatchObject({ details: { timedOut: false } });
+		await expect(wait).resolves.toMatchObject({ details: { reason: "notice" } });
 		expect(subagentNotices(worker.pi)).toEqual([]);
 		expect(worker.handlers.get("turn_end")?.({ type: "turn_end", outcome: "continue" }, worker.ctx)).toEqual({ continue: true });
 		expect(subagentNotices(worker.pi)).toEqual([[expect.objectContaining({
@@ -1074,7 +1074,7 @@ describe("board_wait", () => {
 		const waiting = execute(root.tools, "board_wait", {}, root.ctx);
 		await expectPending(waiting);
 		settleChild(root.worker, "saved answer");
-		await expect(waiting).resolves.toMatchObject({ details: { timedOut: false } });
+		await expect(waiting).resolves.toMatchObject({ details: { reason: "notice" } });
 
 		await root.handlers.get("turn_end")?.({ type: "turn_end", outcome: "continue" }, root.ctx);
 		expect(noticesContaining(root.pi, "saved answer")).toEqual([[expect.objectContaining({
@@ -1092,28 +1092,142 @@ describe("board_wait", () => {
 		await expect(waiting.result).rejects.toThrow(/abort|cancel/i);
 
 		root.worker.config.scope.uplink.post("@parent go ahead");
-		await expect(execute(root.tools, "board_wait", {}, root.ctx)).resolves.toMatchObject({ details: { timedOut: false } });
+		await expect(execute(root.tools, "board_wait", {}, root.ctx)).resolves.toMatchObject({ details: { reason: "notice" } });
 		await root.handlers.get("turn_end")?.({ type: "turn_end", outcome: "continue" }, root.ctx);
 		expect(noticesContaining(root.pi, "go ahead")).toHaveLength(1);
 	});
 
-	it("times out at five minutes without treating silence as completion", async () => {
+	it("stays asleep without a timeout until a mention arrives", async () => {
 		const root = await rootSession();
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 		try {
 			const waiting = execute(root.tools, "board_wait", {}, root.ctx);
-			await vi.advanceTimersByTimeAsync(299_999);
+			await vi.advanceTimersByTimeAsync(3_600_000);
 			await expectPending(waiting);
-			await vi.advanceTimersByTimeAsync(1);
-			await expect(waiting).resolves.toMatchObject({
-				content: [{ text: expect.stringMatching(/timed out/i) }],
-				details: { timedOut: true },
-			});
-			expect(root.provider.snapshot().nodes[0].state).toBe("running");
-			expect(subagentNotices(root.pi)).toEqual([]);
+			root.worker.config.scope.uplink.post("@parent ready");
+			await expect(waiting).resolves.toMatchObject({ details: { reason: "notice" } });
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it.each(["stop", "teardown"])("releases a root board wait when a user %s leaves no working child", async (action) => {
+		const root = await rootSession();
+		const waiting = execute(root.tools, "board_wait", {}, root.ctx);
+		await expectPending(waiting);
+		if (action === "stop") {
+			await root.provider.stop({ ...root.ref("worker"), expectedSessionId: root.worker.child.sessionId });
+			root.worker.hooks.onEvent({ type: "agent_settled", aborted: true });
+		} else {
+			await root.provider.teardown(root.ref("worker"));
+		}
+		await expect(waiting).resolves.toMatchObject({ details: { reason: "stalled" } });
+		expect(noticesContaining(root.pi, "<agent_idle")).toEqual([]);
+	});
+
+	it("refuses a root wait with idle children but still delivers a queued answer first", async () => {
+		const root = await rootSession();
+		await root.handlers.get("agent_start")?.({ type: "agent_start" }, root.ctx);
+		settleChild(root.worker, "done");
+		await expect(execute(root.tools, "board_wait", {}, root.ctx)).resolves.toMatchObject({ details: { reason: "notice" } });
+		await root.handlers.get("turn_end")?.({ type: "turn_end", outcome: "continue" }, root.ctx);
+		expect(noticesContaining(root.pi, "done")).toHaveLength(1);
+		await expect(execute(root.tools, "board_wait", {}, root.ctx)).resolves.toMatchObject({
+			isError: true, content: [{ text: expect.stringMatching(/cannot wait/i) }],
+		});
+	});
+
+	it("wakes a waiting root only when the child actually parks, not when it finds a queued mention", async () => {
+		const root = await rootSession();
+		const worker = await childSession(root.worker);
+		await worker.handlers.get("agent_start")?.({ type: "agent_start" }, worker.ctx);
+		await execute(root.tools, "board_post", { message: "@worker check this" }, root.ctx);
+		const waiting = execute(root.tools, "board_wait", {}, root.ctx);
+		await expectPending(waiting);
+		await expect(execute(worker.tools, "board_wait", {}, worker.ctx)).resolves.toMatchObject({ details: { reason: "notice" } });
+		await worker.handlers.get("turn_end")?.({ type: "turn_end", outcome: "continue" }, worker.ctx);
+		await expectPending(waiting);
+
+		const parked = execute(worker.tools, "board_wait", {}, worker.ctx);
+		await expect(waiting).resolves.toMatchObject({ details: { reason: "stalled" } });
+		await expect(execute(root.tools, "board_wait", {}, root.ctx)).resolves.toMatchObject({ isError: true });
+		expect(subagentNotices(root.pi)).toEqual([]);
+		await execute(root.tools, "board_post", { message: "@worker continue" }, root.ctx);
+		await expect(parked).resolves.toMatchObject({ details: { reason: "notice" } });
+	});
+
+	it("wakes only the closest waiting coordinator, then its parent if it chooses to wait again", async () => {
+		const root = await rootSession();
+		const worker = await childSession(root.worker);
+		await execute(worker.tools, "subagent", { agents: [{ id: "scout", task: "check" }] }, worker.ctx);
+		const scout = await childSession(managed.created[1]);
+		const rootWait = execute(root.tools, "await_agents", {}, root.ctx);
+		await expectPending(rootWait);
+		const workerWait = execute(worker.tools, "board_wait", {}, worker.ctx);
+		await expectPending(workerWait);
+		await expectPending(rootWait);
+
+		const scoutWait = execute(scout.tools, "board_wait", {}, scout.ctx);
+		await expect(workerWait).resolves.toMatchObject({
+			details: { reason: "stalled" }, content: [{ text: expect.stringMatching(/deadlock/i) }],
+		});
+		await expectPending(rootWait);
+		await expectPending(scoutWait);
+		const secondWait = execute(worker.tools, "board_wait", {}, worker.ctx);
+		await expect(rootWait).resolves.toMatchObject({
+			structuredContent: { interrupted: true, error: expect.stringMatching(/deadlock/i), agents: [{ id: "worker", status: "waiting" }] },
+		});
+		await expectPending(secondWait);
+		await expect(execute(root.tools, "await_agents", {}, root.ctx)).resolves.toMatchObject({
+			structuredContent: { interrupted: true, error: expect.stringMatching(/cannot wait/i) },
+		});
+		await execute(root.tools, "board_post", { message: "@worker resume" }, root.ctx);
+		await secondWait;
+		await execute(worker.tools, "board_post", { board: "downstream", message: "@scout resume" }, worker.ctx);
+		await scoutWait;
+	});
+
+	it("checks a local subtree even with unrelated work running and counts active grandchildren", async () => {
+		const root = await rootSession();
+		const worker = await childSession(root.worker);
+		await execute(root.tools, "subagent", { agents: [{ id: "peer", task: "unrelated" }] }, root.ctx);
+		await execute(worker.tools, "subagent", { agents: [{ id: "scout", task: "check" }] }, worker.ctx);
+		const scout = await childSession(managed.created[2]);
+		const workerWait = execute(worker.tools, "await_agents", {}, worker.ctx);
+		await expectPending(workerWait);
+		const rootWait = execute(root.tools, "board_wait", {}, root.ctx);
+		await expectPending(rootWait);
+		const scoutWait = execute(scout.tools, "board_wait", {}, scout.ctx);
+		await expect(workerWait).resolves.toMatchObject({ structuredContent: { interrupted: true, error: expect.stringMatching(/deadlock/i) } });
+		const secondWait = execute(worker.tools, "board_wait", {}, worker.ctx);
+		await expectPending(secondWait);
+		await expectPending(rootWait);
+		settleChild(managed.created[1], "peer finished");
+		await expect(rootWait).resolves.toMatchObject({ details: { reason: "notice" } });
+		await execute(root.tools, "board_post", { message: "@worker resume" }, root.ctx);
+		await secondWait;
+		await execute(worker.tools, "board_post", { board: "downstream", message: "@scout resume" }, worker.ctx);
+		await scoutWait;
+	});
+
+	it("interrupts a partial await when the last working sibling finishes, preserving its result", async () => {
+		const root = await rootSession();
+		const worker = await childSession(root.worker);
+		await execute(root.tools, "subagent", { agents: [{ id: "peer", task: "check" }] }, root.ctx);
+		const waiting = execute(root.tools, "await_agents", {}, root.ctx);
+		await expectPending(waiting);
+		const workerWait = execute(worker.tools, "board_wait", {}, worker.ctx);
+		await expectPending(workerWait);
+		await expectPending(waiting);
+		settleChild(managed.created[1], "verified");
+		const result = await waiting;
+		expect(result.structuredContent).toMatchObject({
+			interrupted: true, error: expect.stringMatching(/deadlock/i),
+			agents: [{ id: "worker", status: "waiting" }, { id: "peer", status: "idle", output: "verified" }],
+		});
+		expect(result.content[0].text).not.toContain("message reached you");
+		await execute(root.tools, "board_post", { message: "@worker resume" }, root.ctx);
+		await workerWait;
 	});
 });
 

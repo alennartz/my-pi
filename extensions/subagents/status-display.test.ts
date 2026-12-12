@@ -27,7 +27,7 @@ describe("stateDetail", () => {
 	});
 
 	it("identifies a board wait", () => {
-		expect(stateDetail(status({ state: "waiting" }))).toBe("waiting for a board mention");
+		expect(stateDetail(status({ state: "waiting" }))).toBe("waiting for a board mention or child result");
 	});
 
 	it("surfaces the error text on errored agents", () => {

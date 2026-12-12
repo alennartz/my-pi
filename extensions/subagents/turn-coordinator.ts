@@ -7,11 +7,13 @@ import type { AgentCompletionOutcome, SubagentManager } from "./agent-set.js";
 import type { BoardPost } from "./team-board.js";
 import { serializeAgentComplete, serializeAwaitStatus } from "./messages.js";
 import { NotificationQueue } from "./notification-queue.js";
-import type { Notice, NoticeDelivery } from "./notification-queue.js";
+import type { BoardWake, Notice, NoticeDelivery } from "./notification-queue.js";
+import { waitExplanation } from "./tree-waits.js";
+import type { WaitBlocker } from "./tree-waits.js";
 import { messageCardDetails } from "./presenters.js";
 import type { SubagentCard } from "./presenters.js";
 import { SettlementLedger } from "./settlements.js";
-import type { ChildRef, HoldRecord, LiveChild, PendingSettlement, RemovalAnswers, Settlement } from "./settlements.js";
+import type { ChildRef, ChildWait, HoldRecord, LiveChild, PendingSettlement, RemovalAnswers, Settlement } from "./settlements.js";
 import { createStopSequenceManager } from "./stop-sequences.js";
 import type { StopSequenceManager } from "./stop-sequences.js";
 import { randomUUID } from "node:crypto";
@@ -36,8 +38,8 @@ export class TurnCoordinator {
 	private readonly stopSequences: StopSequenceManager;
 	private readonly notifiedTierIssues = new Set<string>();
 	private readonly ledger: SettlementLedger;
-	private interruptWait: (() => void) | undefined;
-	private bound: { manager: SubagentManager; registry: AgentSessionRegistry } | undefined;
+	private resultWait?: ChildWait;
+	private bound: { manager: SubagentManager; registry: AgentSessionRegistry; path: AgentPath } | undefined;
 	/** Notices sent to pi whose message the parent's session has not committed yet, by delivery id. */
 	private readonly inFlight = new Map<string, { notices: readonly Notice[]; mode: NoticeDelivery }>();
 	private awaitingReceipt = false;
@@ -66,8 +68,8 @@ export class TurnCoordinator {
 		});
 	}
 
-	bind(manager: SubagentManager, registry: AgentSessionRegistry): void {
-		this.bound = { manager, registry };
+	bind(manager: SubagentManager, registry: AgentSessionRegistry, path: AgentPath): void {
+		this.bound = { manager, registry, path };
 	}
 
 	// Child lifecycle, reported by the manager.
@@ -90,6 +92,7 @@ export class TurnCoordinator {
 			...(manager.getSessionId(agentId) !== undefined ? { sessionId: manager.getSessionId(agentId) } : undefined),
 			usage: status.usage,
 		});
+		this.checkRemainingWait(state);
 	}
 
 	pendingAnswers(ref: ChildRef): readonly Settlement[] {
@@ -122,22 +125,23 @@ export class TurnCoordinator {
 
 	queueDiagnostic(id: string, message: string): void {
 		this.queue.queue({ kind: "message", content: `<agent_diagnostic from="${id}">\n${message}\n</agent_diagnostic>` });
-		this.interruptWait?.();
+		this.resultWait?.interrupt();
 	}
 
 	queuePost(board: "local" | "downstream", post: BoardPost): void {
 		const body = post.message.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 		const content = `<board_post board="${board}" from="${post.author}" sequence="${post.sequence}">\n${body}\n</board_post>`;
 		this.queue.queue({ kind: "message", content, post: { ...post, board } });
-		this.interruptWait?.();
+		this.resultWait?.interrupt();
 	}
 
-	waitForBoard(signal?: AbortSignal): Promise<boolean> {
-		return this.queue.waitForNotice(signal);
+	waitForBoard(signal?: AbortSignal): Promise<BoardWake> {
+		return this.queue.waitForNotice((wake) => this.park(wake), signal);
 	}
 
 	deliverRemoval(ref: ChildRef, content: string, card: SubagentCard, ids: readonly string[]): void {
 		this.deliver([{ kind: "notice", content, card, ...(ids.length > 0 ? { settles: { ref, ids } } : undefined) }], "park");
+		this.checkRemainingWait("removed");
 	}
 
 	// Parent run boundaries.
@@ -199,6 +203,22 @@ export class TurnCoordinator {
 
 	// Waits.
 
+	private park(wake: (reason: WaitBlocker) => void): () => void {
+		if (!this.bound) {throw new Error("Turn coordinator is not bound to a manager");}
+		return this.bound.registry.waits.park(this.bound.path, wake);
+	}
+
+	// Partial awaits can outlive the last working sibling. A user stop or
+	// removal also bypasses the notice that normally ends a root board_wait.
+	private checkRemainingWait(state: Settlement["state"] | "removed"): void {
+		if (!this.bound) {return;}
+		const { registry, path } = this.bound;
+		const blocked = this.resultWait
+			? this.resultWait.statuses().some((status) => status.state === "waiting")
+			: path.length === 0 && (state === "stopped" || state === "removed");
+		if (blocked) {registry.waits.interruptIfInactive(path);}
+	}
+
 	async awaitAgents(
 		ids: readonly string[],
 		signal: AbortSignal | undefined,
@@ -220,12 +240,17 @@ export class TurnCoordinator {
 		const wait = this.ledger.wait(refs);
 		this.queue.setWaiting(true);
 		const stopProgress = wait.onChange(() => onProgress(wait.statuses()));
-		onProgress(wait.statuses());
+		const initial = wait.statuses();
+		onProgress(initial);
 		const onAbort = (): void => wait.cancel();
 		signal?.addEventListener("abort", onAbort, { once: true });
-		this.interruptWait = () => wait.interrupt();
+		this.resultWait = wait;
 		try {
-			const result = await wait.result;
+			// Already settled results and user-held answers don't depend on a running agent.
+			const resume = initial.some(({ state }) => state === "running" || state === "waiting")
+				? this.park((reason) => wait.interrupt(waitExplanation(reason)))
+				: undefined;
+			const result = await wait.result.finally(resume);
 			const lines = result.statuses.map((status) => serializeAwaitStatus({
 				id: status.path.at(-1) ?? "",
 				state: status.state,
@@ -234,7 +259,7 @@ export class TurnCoordinator {
 				...(status.sessionId !== undefined ? { sessionId: status.sessionId } : undefined),
 				...(status.replacedHeldResult ? { replaced: true } : undefined),
 			}));
-			if (result.interrupted) {lines.unshift("Wait interrupted: a message reached you. It follows this result.");}
+			if (result.interrupted) {lines.unshift(result.error ?? "Wait interrupted: a message reached you. It follows this result.");}
 			this.awaitingReceipt ||= result.receipts.length > 0;
 			const text = lines.join("\n");
 			const bounded = await truncateForModel(text);
@@ -243,10 +268,11 @@ export class TurnCoordinator {
 				text: bounded.truncated && !bounded.fullOutputPath ? text : bounded.text,
 				statuses: result.statuses,
 				interrupted: result.interrupted,
+				error: result.error,
 				receipts: result.receipts,
 			};
 		} finally {
-			this.interruptWait = undefined;
+			this.resultWait = undefined;
 			signal?.removeEventListener("abort", onAbort);
 			stopProgress();
 			this.queue.setWaiting(false);

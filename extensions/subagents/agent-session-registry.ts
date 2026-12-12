@@ -10,6 +10,7 @@ import type { SubagentSettlementState } from "@pimote/sdk/subagents";
 import { asRecord, stringField } from "./narrow.js";
 import { required } from "../../lib/required.ts";
 import type { SubagentTreeServices } from "./tree-services.js";
+import { TreeWaits } from "./tree-waits.js";
 
 export type NodeOwnership = "external" | "registry";
 export type AgentCostBreakdown = Readonly<{
@@ -192,6 +193,7 @@ function snapshotEqual(a: AgentNodeSnapshot, b: AgentNodeSnapshot): boolean {
  * already owned by a teardown operation.
  */
 export class AgentSessionRegistry {
+	readonly waits = new TreeWaits(this);
 	private readonly dependencies: ManagedChildSessionDependencies;
 	private readonly createSession: typeof createManagedChildSession;
 	private readonly scopedStore: SessionTreeStore;
@@ -285,8 +287,7 @@ export class AgentSessionRegistry {
 	/**
 	 * Every live node below `parent`, depth-first: each node is immediately
 	 * followed by its own descendants, and siblings keep registry insertion
-	 * order. Presentation surfaces render this as one flat list whose tree shape
-	 * is inferable from the paths; orchestration stays on `listChildren`.
+	 * order. Each path is relative to the root, not to `parent`.
 	 */
 	listDescendants(parent: AgentPath): AgentNodeSnapshot[] {
 		const byParent = new Map<string, AgentNodeSnapshot[]>();

@@ -787,6 +787,39 @@ describe("subagent presenters round trip", () => {
 		expectChildParity(root);
 	});
 
+	it("reports a parked worker to a waiting root and delivers its answer after a mention", async () => {
+		const root = await start();
+		const gate = deferred();
+		model.gates.set("worker", gate.promise);
+		model.childScripts.set("worker", ({ last }) => lastTextOf(last) === "check the build"
+			? calls(["board_wait", {}])
+			: fauxAssistantMessage("build checked"));
+		model.steps.set("spawn", SPAWN_WORKER);
+		model.steps.set("wait", () => calls(["await_agents", {}]));
+		model.steps.set("resume", () => calls(["board_post", { message: "@worker go ahead" }]));
+		await root.step("spawn");
+		const waiting = root.step("wait");
+		try {
+			await waitFor(() => toolCard(root, "await_agents")?.state === "active"
+				&& (toolCard(root, "await_agents")?.data.result as { statuses?: unknown[] })?.statuses?.length === 1);
+		} finally {
+			gate.resolve();
+		}
+		await waiting;
+		expect(toolCard(root, "await_agents")).toMatchObject({
+			data: { result: { interrupted: true, error: expect.stringMatching(/deadlock/i), statuses: [{ path: ["worker"], state: "waiting" }] } },
+		});
+		expect(root.recorder.board).toEqual([]);
+		expect(cardsOf(root.recorder.cards, "completion")).toEqual([]);
+		await root.step("resume");
+		await root.quiesce();
+		expect(cardsOf(root.recorder.cards, "completion")).toMatchObject([
+			{ data: { result: { output: "build checked" } } },
+		]);
+		expectRootParity(root);
+		expectChildParity(root);
+	});
+
 	it("interrupts a live await on a human mention without consuming the child's later result", async () => {
 		const root = await start();
 		const gate = deferred();

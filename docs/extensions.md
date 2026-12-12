@@ -513,10 +513,17 @@ mentions reject the whole post; use `\@` for a literal handle. Pimote users
 post as `user`, not as a mentionable agent.
 
 Posting does not wait for an answer. The model-only `board_wait({})` waits
-for a mention on either board or a child notice. It times out after five
-minutes; a timeout does not mean the work is done. Mentions arrive as queued
-`<board_post>` notices and interrupt `await_agents`. Final text still goes to the immediate
-parent through an idle notice or `await_agents`, not to the board.
+without a timeout for a mention on either board or a child notice. Mentions
+arrive as queued `<board_post>` notices and interrupt `await_agents`. Final text
+goes to the immediate parent through an idle notice or `await_agents`, not to
+the board.
+
+If the last active descendant starts waiting, the nearest already-waiting
+coordinator wakes to check for a deadlock. Work in another branch does not
+prevent this local check. A non-root coordinator can wait again for help
+from upstream; its decision can wake its own parent. The root cannot start
+a wait for agent activity when no descendant is working. It can still collect
+completed results, wait for a user-held answer, or end its turn.
 
 Child and workspace persona tool allowlists exclude `ask_user` and include
 `board_read`, `board_post`, and `board_wait` automatically. Legacy `send` and

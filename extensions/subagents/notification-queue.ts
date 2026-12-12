@@ -15,6 +15,10 @@
 import type { BoardPost } from "./team-board.js";
 import type { SubagentCard } from "./presenters.js";
 import type { ChildRef } from "./settlements.js";
+import type { WaitBlocker } from "./tree-waits.js";
+
+export type BoardWake = "notice" | WaitBlocker;
+type ParkWait = (wake: (reason: WaitBlocker) => void) => () => void;
 
 export type NoticeKind = "message" | "completion" | "notice";
 
@@ -35,7 +39,7 @@ export class NotificationQueue {
 	private runActive = false;
 	private waiting = false;
 	private scheduled = false;
-	private boardWait?: (reason: "notice" | "timeout" | "abort") => void;
+	private boardWait?: (reason: BoardWake | "abort") => void;
 
 	constructor(private readonly deliver: (notices: readonly Notice[], mode: NoticeDelivery) => void) {}
 
@@ -46,27 +50,27 @@ export class NotificationQueue {
 	}
 
 	/** Suspend the tool, not the model loop. The queued notice still joins the next turn. */
-	async waitForNotice(signal?: AbortSignal): Promise<boolean> {
+	async waitForNotice(park: ParkWait, signal?: AbortSignal): Promise<BoardWake> {
 		signal?.throwIfAborted();
 		if (this.waiting) {throw new Error("A wait is already in progress.");}
-		if (this.entries.length > 0) {return false;}
+		if (this.entries.length > 0) {return "notice";}
 		this.setWaiting(true);
-		const { promise, resolve } = Promise.withResolvers<"notice" | "timeout" | "abort">();
+		const { promise, resolve } = Promise.withResolvers<BoardWake | "abort">();
 		this.boardWait = resolve;
-		const timer = setTimeout(() => resolve("timeout"), 300_000);
 		const abort = () => resolve("abort");
 		signal?.addEventListener("abort", abort, { once: true });
 		try {
-			const reason = await promise;
+			const resume = park(resolve);
+			const reason = await promise.finally(resume);
 			if (reason === "abort") {throw new DOMException("Board wait cancelled.", "AbortError");}
-			return reason === "timeout";
+			return reason;
 		} finally {
-			clearTimeout(timer);
 			signal?.removeEventListener("abort", abort);
 			this.boardWait = undefined;
 			this.setWaiting(false);
 		}
 	}
+
 	hasMessages(): boolean {
 		return this.entries.some((entry) => entry.kind === "message");
 	}
