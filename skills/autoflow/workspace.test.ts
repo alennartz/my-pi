@@ -136,13 +136,15 @@ describe("checkWorkspaceGit", () => {
 		expect(result.detail).toMatch(/test-base/);
 	});
 
-	it("rejects a detached worktree member with no branch", () => {
+	it("warns about task archival and hub disbanding when no branch holds a member commit", () => {
 		const result = checkWorkspaceGit(
 			[{ repo: "api", path: testDir, shape: "worktree-detached" }],
 			probe({ headReachable: () => false }),
 		);
 		expect(result.passed).toBe(false);
-		expect(result.detail).toMatch(/disbanded/);
+		expect(result.detail).toMatch(/task workspace/i);
+		expect(result.detail).toMatch(/archiv/i);
+		expect(result.detail).toMatch(/disband/i);
 	});
 
 	it("accepts a detached worktree member that sits on a branch", () => {

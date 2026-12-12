@@ -149,7 +149,7 @@ export function checkWorkspaceGit(rows: WorkspaceRow[], probe: GitProbe): Result
 		if (row.shape === "worktree-detached" && !probe.headReachable(row.path)) {
 			return {
 				passed: false,
-				detail: `Workspace row "${row.repo}" is detached with no branch holding HEAD. Create a branch before the next commit, or the hub cannot be disbanded.`,
+				detail: `Workspace row "${row.repo}" is detached with no branch holding HEAD. Create a branch here before the next commit. Unprotected commits can block archiving a task workspace or disbanding a legacy worktree hub.`,
 			};
 		}
 	}

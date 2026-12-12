@@ -1,6 +1,6 @@
 # Local Pimote SDK development
 
-Use the local SDK link when editing Pimote's SDK and my-pi together.
+Use the local SDK link when editing Pimote's SDK and my-pi together. The subagents extension registers its provider through `@pimote/sdk/subagents` and answers activity checks through `@pimote/sdk/activity`. Pimote handles workspace discovery separately; my-pi does not register a workspace source.
 
 ## Link the SDK
 

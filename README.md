@@ -69,6 +69,8 @@ A ten-phase development pipeline driven by the `/skill:autoflow` command:
 
 Brainstorm and architect run interactively with you. The remaining phases run autonomously in subagents. Each phase writes an artifact under `docs/`, and the next phase consumes it.
 
+In a Pimote hub or a task workspace based on one, Autoflow keeps run artifacts at the workspace root and tracks changes in each member repository separately. See [multi-repository workflows](./skills/autoflow/HUB.md).
+
 To have every new session start in autoflow, opt in via `~/.pi/agent/autoflow.json`:
 
 ```json

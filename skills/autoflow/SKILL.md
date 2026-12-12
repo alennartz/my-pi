@@ -24,7 +24,7 @@ find . -maxdepth 1 -mindepth 1 ! -name node_modules ! -name .git \
   -exec test -e {}/.git \; -print
 ```
 
-Output means a multi-repo workspace. So does a `.pimote-hub.json` file, or `pimote:members (managed block)` inside `AGENTS.md`. Prose that calls the project multi-repo is not proof.
+Child repositories mean a multi-repo workspace. In Pimote, a primary hub and its task workspaces also qualify: look for `.pimote-hub.json` or `pimote:members (managed block)` inside `AGENTS.md`. A team (`kind: persona` at the root) can have the same markers; count only repository members, not personas. Prose alone is not proof.
 
 **Single-repo workspace:** run every phase below as written. Add nothing to any task string and read no hub document.
 

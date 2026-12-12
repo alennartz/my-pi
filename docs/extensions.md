@@ -370,6 +370,9 @@ for the usage result and settings interface.
 
 A workspace persona is declared only by the current working directory's
 `AGENTS.md`. The extension does not walk parent directories or subdirectories.
+In Pimote, a team declares its persona at the team root. A session started
+in a member workspace reads the member’s own declaration.
+
 The file needs `kind: persona` and a non-empty `name`:
 
 ```markdown
@@ -607,6 +610,8 @@ than files:
   older saved cards without rewriting session files. The TUI dashboard and
   idle-reap activity response remain available.
 - `worktree`: use `/worktree` with `create`, `resume`, or `cleanup` arguments.
+  This standalone command manages Git worktrees independently of Pimote task
+  workspaces.
 - `session-name`: use `set_session_name` with `oldName` set to the current name,
   or `""` when unnamed; names are trimmed, line breaks become spaces, and names
   are limited to 200 characters. A mismatched oldName fails without revealing

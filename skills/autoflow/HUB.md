@@ -26,7 +26,7 @@ Architect writes a `## Workspace` section in the plan. Every later phase reads i
 ```
 
 - `path` is absolute and resolves to a directory.
-- `shape` is `local`, `symlink`, or `worktree-detached`.
+- `shape` is `local` for an ordinary checkout, `symlink` for a shared member, or `worktree-detached` for a dedicated worktree that starts detached.
 - `test-base` and `impl-base` start empty.
 - One row per repository the feature touches. The cwd takes no row.
 
@@ -69,15 +69,15 @@ Rules:
 
 - Pass absolute artifact paths whenever a child's cwd is not the artifact root. A relative plan path resolves against the child's cwd and fails.
 - Pass this document's absolute path to every child you spawn. Children do not detect the workspace shape themselves.
-- Never send a child into a folder that declares `kind: persona`.
+- Never send a child into a persona workspace (`kind: persona`).
 - Review and handle-review children keep the cwd they started with. Resurrection cannot change it, and autoflow resurrects the review agent for re-review.
 
 ## Branches
 
-A worktree hub holds members as detached checkouts. A commit on a detached `HEAD` is unreachable from a branch ref, and Pimote then refuses to disband the hub.
+A Pimote primary hub links to its members. A task workspace based on that hub has its own detached root worktree. Each repository member can have a dedicated detached worktree or share the primary checkout by symlink. Edits to a shared member affect the primary immediately. Persona members are always shared.
 
-- Before the first commit in a `worktree-detached` row, create one branch in that checkout: `git -C <path> switch -c <topic>`.
-- The branch survives disband, in the source repository. Report its name at cleanup.
+- Before the first commit in a `worktree-detached` row, create a branch in that checkout: `git -C <path> switch -c <topic>`.
+- Keep commits reachable from a branch in each source repository, including any run artifacts committed at a detached root. Unprotected commits can block task archival or prevent disbanding a legacy worktree hub. Report the branches at cleanup.
 
 ## Phase obligations
 
