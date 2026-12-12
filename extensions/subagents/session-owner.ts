@@ -536,7 +536,7 @@ class SubagentSessionOwner {
 		this.nativeSessionManager = ctx.sessionManager;
 		this.nativeContext = ctx;
 		if (this.scope.kind === "child") {
-			this.unsubscribeBoard = this.scope.uplink.subscribe((post) => this.turns.queuePost("upstream", post));
+			this.unsubscribeBoard = this.scope.uplink.subscribe((post) => this.turns.queuePost("local", post));
 		}
 		let provider: OwnedSubagentProvider | undefined;
 		let unregisterProvider: (() => void) | undefined;
@@ -989,7 +989,7 @@ class SubagentSessionOwner {
 			const { manager } = await this.waitForActiveSession(signal);
 			signal?.throwIfAborted();
 			return {
-				upstream: this.scope.kind === "child" ? this.scope.uplink : undefined,
+				local: this.scope.kind === "child" ? this.scope.uplink : undefined,
 				downstream: manager.board.available ? manager.board.parent : undefined,
 			};
 		}, (signal) => this.turns.waitForBoard(signal));

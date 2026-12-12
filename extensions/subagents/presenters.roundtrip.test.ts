@@ -715,12 +715,12 @@ describe("subagent presenters round trip", () => {
 		});
 		const worker = root.children.get("worker")!;
 		expect(worker.recorder.board).toMatchObject([
-			{ source: "notice", text: expect.stringContaining('<board_post board="upstream" from="parent" sequence="2">') },
+			{ source: "notice", text: expect.stringContaining('<board_post board="local" from="parent" sequence="2">') },
 			{ source: "board_read" },
 		]);
 		expect(worker.recorder.board[0].text).toContain(message);
 		expect(JSON.parse(worker.recorder.board[1].text)).toMatchObject({
-			board: "upstream", latest: 2, posts: [{ kind: "assignment" }, posted.post],
+			board: "local", latest: 2, posts: [{ kind: "assignment" }, posted.post],
 		});
 		expect(cardsOf(worker.recorder.cards)).toEqual([]);
 		expect(toolCard(root, "board_post")).toBeUndefined();
@@ -749,7 +749,7 @@ describe("subagent presenters round trip", () => {
 		const worker = root.children.get("worker")!;
 		expect(worker.recorder.board).toMatchObject([
 			{ source: "board_wait" },
-			{ source: "notice", text: expect.stringContaining('<board_post board="upstream" from="user" sequence="3">') },
+			{ source: "notice", text: expect.stringContaining('<board_post board="local" from="user" sequence="3">') },
 		]);
 		expect(worker.recorder.board[1].text).toContain("@worker approved");
 		expect(cardsOf(worker.recorder.cards)).toEqual([]);

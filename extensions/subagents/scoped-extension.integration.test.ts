@@ -254,7 +254,7 @@ describe("child-scoped extension routing", () => {
 		}
 		const posted = await execute(child.tools, "board_post", { message: "build is green" }, child.ctx);
 		expect(posted.structuredContent).toMatchObject({
-			board: "upstream",
+			board: "local",
 			post: { sequence: 2, kind: "post", author: "worker", message: "build is green", mentions: [] },
 		});
 		expect(JSON.parse(posted.content[0].text)).toEqual(posted.structuredContent);
@@ -269,11 +269,11 @@ describe("child-scoped extension routing", () => {
 			],
 		});
 		expect(JSON.parse(read.content[0].text)).toEqual(read.structuredContent);
-		const upstream = await execute(child.tools, "board_read", {}, child.ctx);
-		expect(upstream.structuredContent.posts).toEqual(read.structuredContent.posts);
+		const local = await execute(child.tools, "board_read", {}, child.ctx);
+		expect(local.structuredContent.posts).toEqual(read.structuredContent.posts);
 		expect(subagentNotices(root.pi)).toEqual([]);
 		expect(subagentNotices(child.pi)).toEqual([]);
-		await expect(execute(root.tools, "board_read", { board: "upstream" }, root.ctx)).rejects.toThrow(/upstream/i);
+		await expect(execute(root.tools, "board_read", { board: "local" }, root.ctx)).rejects.toThrow(/local/i);
 	});
 
 	it("makes assignments public without interpreting mentions in the task or starting extra turns", async () => {
@@ -307,7 +307,7 @@ describe("child-scoped extension routing", () => {
 		await tick();
 		expect(posted.structuredContent.post.mentions).toEqual(["peer"]);
 		expect(subagentNotices(peer.pi)).toEqual([[expect.objectContaining({
-			content: expect.stringContaining('<board_post board="upstream" from="worker" sequence="3">'),
+			content: expect.stringContaining('<board_post board="local" from="worker" sequence="3">'),
 		}), { triggerTurn: true }]]);
 		expect(subagentNotices(worker.pi)).toEqual([]);
 		expect(subagentNotices(root.pi)).toEqual([]);
@@ -413,10 +413,10 @@ describe("child-scoped extension routing", () => {
 		await execute(worker.tools, "subagent", { agents: [{ id: "peer", task: "inner task" }] }, worker.ctx);
 		const innerPeer = await childSession(managed.created[2]);
 
-		await expect(execute(worker.tools, "board_read", {}, worker.ctx)).rejects.toThrow(/upstream|downstream/i);
+		await expect(execute(worker.tools, "board_read", {}, worker.ctx)).rejects.toThrow(/local|downstream/i);
 		await expect(execute(worker.tools, "board_post", { message: "@all ambiguous" }, worker.ctx))
-			.rejects.toThrow(/upstream|downstream/i);
-		await execute(worker.tools, "board_post", { board: "upstream", message: "@peer outer note" }, worker.ctx);
+			.rejects.toThrow(/local|downstream/i);
+		await execute(worker.tools, "board_post", { board: "local", message: "@peer outer note" }, worker.ctx);
 		await execute(worker.tools, "board_post", { board: "downstream", message: "@all inner note" }, worker.ctx);
 		await execute(innerPeer.tools, "board_post", { message: "@parent inner reply" }, innerPeer.ctx);
 		await tick();
@@ -429,7 +429,7 @@ describe("child-scoped extension routing", () => {
 			content: expect.stringContaining('<board_post board="downstream" from="peer" sequence="3">'),
 		}), { triggerTurn: true }]]);
 		expect(subagentNotices(root.pi)).toEqual([]);
-		const upper = await execute(worker.tools, "board_read", { board: "upstream" }, worker.ctx);
+		const upper = await execute(worker.tools, "board_read", { board: "local" }, worker.ctx);
 		const lower = await execute(worker.tools, "board_read", { board: "downstream" }, worker.ctx);
 		expect(upper.structuredContent).toMatchObject({
 			members: ["parent", "worker", "peer"],
@@ -756,7 +756,7 @@ describe("parent notices", () => {
 		await execute(root.tools, "board_post", { message: `@worker ${body}` }, root.ctx);
 		await tick();
 
-		for (const [pi, board, author, sequence] of [[root.pi, "downstream", "worker", 2], [child.pi, "upstream", "parent", 3]] as const) {
+		for (const [pi, board, author, sequence] of [[root.pi, "downstream", "worker", 2], [child.pi, "local", "parent", 3]] as const) {
 			const notices = subagentNotices(pi);
 			expect(notices).toHaveLength(1);
 			const [[notification]] = notices;
@@ -1045,18 +1045,18 @@ describe("tool cards", () => {
 });
 
 describe("board_wait", () => {
-	it.each(["upstream", "downstream"])("wakes a nested owner on a %s mention and delivers it at the turn boundary", async (board) => {
+	it.each(["local", "downstream"])("wakes a nested owner on a %s mention and delivers it at the turn boundary", async (board) => {
 		const root = await rootSession();
 		const worker = await childSession(root.worker);
 		await execute(worker.tools, "subagent", { agents: [{ id: "scout", task: "check" }] }, worker.ctx);
 		const scout = await childSession(managed.created[1]);
 		await worker.handlers.get("agent_start")?.({ type: "agent_start" }, worker.ctx);
 		const wait = execute(worker.tools, "board_wait", {}, worker.ctx);
-		const sender = board === "upstream" ? root : scout;
+		const sender = board === "local" ? root : scout;
 		await execute(sender.tools, "board_post", { message: "not a mention" }, sender.ctx);
 		await expectPending(wait);
 
-		const message = board === "upstream" ? "@worker check in" : "@parent check in";
+		const message = board === "local" ? "@worker check in" : "@parent check in";
 		await execute(sender.tools, "board_post", { message }, sender.ctx);
 		await expect(wait).resolves.toMatchObject({ details: { timedOut: false } });
 		expect(subagentNotices(worker.pi)).toEqual([]);

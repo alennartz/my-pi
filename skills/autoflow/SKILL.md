@@ -119,7 +119,7 @@ For each phase, spawn a single subagent using the `subagent` tool. Set the subag
 ```
 Read and follow the skill at `<resolved-absolute-path>` for topic `<topic>`.
 
-For clarification, use `board_post` on `upstream` to ask `@parent`. If blocked, use `board_wait({})` until answered. A timeout is not phase completion.
+For clarification, use `board_post` on `local` to ask `@parent`. If blocked, use `board_wait({})` until answered. A timeout is not phase completion.
 ```
 
 The skill-to-phase mapping:

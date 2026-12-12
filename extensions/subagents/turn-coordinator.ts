@@ -125,7 +125,7 @@ export class TurnCoordinator {
 		this.interruptWait?.();
 	}
 
-	queuePost(board: "upstream" | "downstream", post: BoardPost): void {
+	queuePost(board: "local" | "downstream", post: BoardPost): void {
 		const body = post.message.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 		const content = `<board_post board="${board}" from="${post.author}" sequence="${post.sequence}">\n${body}\n</board_post>`;
 		this.queue.queue({ kind: "message", content, post: { ...post, board } });

@@ -198,7 +198,7 @@ export function serializeSubagentIdentity(data: SubagentIdentityData): string {
 		"  </peers>",
 		"",
 		"  <protocol>",
-		"    You share the upstream board with @parent and your siblings. Use board_read for the current roster and public briefs.",
+		"    You share the local board with @parent and your siblings. Use board_read for the current roster and public briefs.",
 		"    If you delegate, your downstream board is separate. Choose the board explicitly; @all never crosses teams.",
 		"    Reply to a <board_post> on its board with board_post and mention the author if they are an agent. Escalate deliberately.",
 		"    When blocked on a reply, use board_wait. Your final text goes to your parent automatically; don't post it too.",

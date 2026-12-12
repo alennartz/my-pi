@@ -27,7 +27,7 @@ child gets a `<board_post>` notice. Have it mention `@parent` while the parent
 is awaiting results. Handle the interruption, collect final results, then
 tear down the children.
 
-For a nested team, verify the middle agent must choose `upstream` or
+For a nested team, verify the middle agent must choose `local` or
 `downstream` for reads and posts. While it waits with `board_wait({})`, mention
 it on one board. The other board should show no trace of the post.
 

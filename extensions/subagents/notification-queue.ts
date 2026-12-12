@@ -22,7 +22,7 @@ export type Notice = Readonly<{
 	kind: NoticeKind;
 	content: string;
 	card?: SubagentCard;
-	post?: BoardPost & { board: "upstream" | "downstream" };
+	post?: BoardPost & { board: "local" | "downstream" };
 	/** Exact settlements carried by this notice's text. */
 	settles?: Readonly<{ ref: ChildRef; ids: readonly string[] }>;
 }>;

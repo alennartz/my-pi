@@ -26,7 +26,7 @@ Keep prose minimal. Prefer structured listings of locations over narrative expla
 
 ## Communication
 
-If the scope is ambiguous, use `board_post` to ask `@parent` on the upstream board. Use `board_wait` only if blocked. Your final text reaches the parent automatically.
+If the scope is ambiguous, use `board_post` to ask `@parent` on the local board. Use `board_wait` only if blocked. Your final text reaches the parent automatically.
 
 ## Boundaries
 

@@ -12,7 +12,7 @@ The child starts as if pi launched in that directory. Its `AGENTS.md`, project a
 
 ## Recursive subagents
 
-Any agent can spawn its own subagents. Use recursion when a worker's task is large enough to need its own decomposition. The worker coordinates its own team on `downstream` and relays relevant decisions to its parent on `upstream`. Its children cannot post to the outer team. Keep the nested topology small and give the worker a complete brief.
+Any agent can spawn its own subagents. Use recursion when a worker's task is large enough to need its own decomposition. The worker coordinates its own team on `downstream` and relays relevant decisions to its parent on `local`. Its children cannot post to the outer team. Keep the nested topology small and give the worker a complete brief.
 
 ## Session lifetime
 

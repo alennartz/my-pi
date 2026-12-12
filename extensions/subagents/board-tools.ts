@@ -5,8 +5,8 @@ import { truncateForModel } from "../../lib/truncate.ts";
 import type { BoardPort } from "./team-board.js";
 
 const board = Type.String({
-	enum: ["upstream", "downstream"],
-	description: "Upstream is your parent's team, downstream is your own; required on two boards, otherwise defaults to your only board.",
+	enum: ["local", "downstream"],
+	description: "Local includes you, your parent and siblings; downstream includes you and your children; required on two boards, otherwise defaults to your only board.",
 });
 const post = Type.Object({
 	boardId: Type.String(), sequence: Type.Integer(), timestamp: Type.Number(),
@@ -14,14 +14,14 @@ const post = Type.Object({
 	message: Type.String(), mentions: Type.Array(Type.String()),
 });
 
-type Teams = { upstream?: BoardPort; downstream?: BoardPort };
+type Teams = { local?: BoardPort; downstream?: BoardPort };
 
 function select(teams: Teams, requested?: string) {
-	if (!requested && teams.upstream && teams.downstream) {
-		throw new Error('You belong to two boards. Specify board: "upstream" or "downstream".');
+	if (!requested && teams.local && teams.downstream) {
+		throw new Error('You belong to two boards. Specify board: "local" or "downstream".');
 	}
-	const name = requested ?? (teams.upstream ? "upstream" : "downstream");
-	if (name !== "upstream" && name !== "downstream") {throw new Error("Unknown board. Choose upstream or downstream.");}
+	const name = requested ?? (teams.local ? "local" : "downstream");
+	if (name !== "local" && name !== "downstream") {throw new Error("Unknown board. Choose local or downstream.");}
 	const port = teams[name];
 	if (!port) {throw new Error(`You have no ${name} board.`);}
 	return { name, port };
@@ -93,7 +93,7 @@ export function registerBoardTools(
 		parameters: Type.Object({}),
 		execute: async (_id, _params, signal) => {
 			const teams = await getTeams(signal);
-			if (!teams.upstream && !teams.downstream) {throw new Error("No team board to wait on.");}
+			if (!teams.local && !teams.downstream) {throw new Error("No team board to wait on.");}
 			const timedOut = await wait(signal);
 			const text = timedOut ? "Board wait timed out. Check progress or escalate the blocker." : "A notice follows this result.";
 			return { content: [{ type: "text", text }], details: { timedOut } };

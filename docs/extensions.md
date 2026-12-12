@@ -489,16 +489,16 @@ requested auditors, not general-purpose reviewers.
 ## Team boards
 
 Each parent and its direct children share one persistent, ordered board.
-An agent's `upstream` board belongs to its parent; its `downstream` board
+An agent's `local` board belongs to its parent; its `downstream` board
 belongs to the agent itself. Specify `board` on reads and posts if both are
 available. Otherwise it defaults to the only board. Posts never cross teams.
 
-- `subagent`, `fork`, and `resurrect` publish each assignment to the local
+- `subagent`, `fork`, and `resurrect` publish each assignment to the downstream
   board. Task text is visible to the team but does not trigger mentions.
 - `board_post({board: "downstream", message: "@api Is the schema ready?"})`
   returns the board and the new post, including its sequence, author, message,
   and mentions. Messages take 1–8,000 characters of nonblank text.
-- `board_read({board: "upstream", limit: 10})` returns the board, members,
+- `board_read({board: "local", limit: 10})` returns the board, members,
   latest sequence, and newest page of posts in ascending sequence order.
   `limit` defaults to 30 (1–100). When `truncated`, pass `nextBefore` as
   `before` to read the preceding page.

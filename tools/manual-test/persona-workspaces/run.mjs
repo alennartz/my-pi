@@ -856,7 +856,7 @@ async function D1(root, agentDir, probeOut) {
 
 		const noticesFor = (id) => sessionEntries(agents.get(id).sessionFile)
 			.filter((e) => e.type === "custom_message" && e.customType === "subagents" &&
-				/<board_post\b[^>]*\bboard="upstream"/.test(e.content))
+				/<board_post\b[^>]*\bboard="local"/.test(e.content))
 			.map((e) => e.content)
 			.join("\n");
 		const targets = ["zeta-child", "fx-child"];

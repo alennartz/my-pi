@@ -29,7 +29,7 @@ Working directory: <cwd>
 
 Focus hints (optional): <free-form guidance from orchestrator or user>
 
-For clarification, use `board_post` on `upstream` to ask `@parent`. If blocked, use `board_wait({})` until answered. A timeout is not phase completion.
+For clarification, use `board_post` on `local` to ask `@parent`. If blocked, use `board_wait({})` until answered. A timeout is not phase completion.
 ```
 
 ## Conventions This Skill Establishes
