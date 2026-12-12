@@ -18,6 +18,7 @@ import type {
 	SubagentTopologySnapshot,
 	SubagentUsage,
 } from "@pimote/sdk/subagents";
+import type { BoardDirectory } from "./team-board.js";
 import type { AgentNodeSnapshot, AgentSessionRegistry, RegistryEvent } from "./agent-session-registry.js";
 import { addCostBreakdown, costBreakdownFromUsage, isRegisteredAgentNode } from "./agent-session-registry.js";
 import type { SubagentControlPort } from "./control-port.js";
@@ -26,12 +27,14 @@ import type { ChildTurnListener, ChildTurnSource, ChildTurnStartListener, ChildT
 
 export interface SubagentProviderOptions {
 	registry: AgentSessionRegistry;
+	boards?: BoardDirectory;
 	control: Pick<SubagentControlPort, "teardown" | "stop" | "setHold" | "resurrect">;
 	presenters: SubagentPresenters;
 }
 
 /** The root provider plus the owner-side lifecycle calls it does not expose. */
 export type OwnedSubagentProvider = SubagentPresentationProvider & {
+	readonly boards?: BoardDirectory["feed"];
 	subscribeTurnStart(listener: ChildTurnStartListener): () => void;
 	publishTurnStart(source: ChildTurnStartSource): Promise<void>;
 	subscribeTurnEnd(listener: ChildTurnListener): () => void;
@@ -59,7 +62,7 @@ type LeaseRecord = {
  * receives; only the explicit hold does.
  */
 export function createSubagentProvider(options: SubagentProviderOptions): OwnedSubagentProvider {
-	const { registry, control, presenters } = options;
+	const { registry, control, presenters, boards } = options;
 	const nodes = new Map<string, SubagentNodeSnapshot>();
 	const sessionUsage = new WeakMap<AgentSession, SubagentUsage>();
 	const listeners = new Set<(event: SubagentTopologyEvent) => void>();
@@ -109,8 +112,8 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 			...(operational.lastActivity ? { activity: operational.lastActivity } : undefined),
 			usage: usageFor(snapshot),
 			...(fill !== undefined ? { contextFill: fill } : undefined),
-			channels: [...snapshot.channels],
-			waitingFor: (operational.waitingForPaths ?? []).map((path) => [...path]),
+			channels: [],
+			waitingFor: [],
 			hasSubgroup: operational.hasSubgroup || registry.listChildren(snapshot.path).length > 0,
 			...(operational.lastError ? { lastError: operational.lastError } : undefined),
 			held: operational.held === true,
@@ -258,6 +261,13 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 
 	return {
 		presenters,
+		...(boards && { boards: {
+			...boards.feed,
+			post: async (request: { boardId: string; message: string }) => {
+				if (closed || !ready) {throw new Error("Team boards are not available yet.");}
+				return boards.feed.post(request);
+			},
+		} }),
 
 		snapshot(): SubagentTopologySnapshot {
 			const rootCwd = registry.getSnapshot([])?.cwd;
@@ -354,7 +364,7 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 			if (request.localId.length === 0 || request.localId === "parent" || request.localId.includes("/")) {
 				throw new Error("Invalid resurrection local id");
 			}
-			return control.resurrect({ ...request, parentPath: [...request.parentPath], channels: [...request.channels] });
+			return control.resurrect({ ...request, parentPath: [...request.parentPath], channels: [] });
 		},
 
 		trackRestore(restore) {

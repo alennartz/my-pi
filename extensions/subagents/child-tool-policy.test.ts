@@ -25,17 +25,17 @@ describe("resolveChildToolPolicy", () => {
 		expectExactStableAllowlist({
 			kind: "persona",
 			tools: ["read", "send", "respond", "send", "ask_user"],
-		}, ["read", "send", "respond"]);
+		}, ["read", "board_read", "board_post", "board_wait"]);
 	});
 
-	it("keeps an empty persona restriction operational with only infrastructure respond", () => {
-		expectExactStableAllowlist({ kind: "persona", tools: [] }, ["respond"]);
+	it("keeps an empty persona restriction operational with only team board tools", () => {
+		expectExactStableAllowlist({ kind: "persona", tools: [] }, ["board_read", "board_post", "board_wait"]);
 	});
 
-	it("preserves exactly the active extension and built-in fork tools while adding infrastructure respond", () => {
+	it("preserves exactly the active extension and built-in fork tools while adding team board tools", () => {
 		expectExactStableAllowlist({
 			kind: "fork",
 			parentActiveTools: ["read", "mcp__external__custom", "send", "ask_user", "send"],
-		}, ["read", "mcp__external__custom", "send", "respond"]);
+		}, ["read", "mcp__external__custom", "board_read", "board_post", "board_wait"]);
 	});
 });

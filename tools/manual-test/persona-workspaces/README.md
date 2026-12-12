@@ -25,9 +25,9 @@ Root checks (fresh `pi --mode rpc` sessions; R5/R6 use two):
   `/sysprompt`'s projection is the pre-run visibility surface), front-matter `model`
   (with `:<level>` thinking suffix; unsupported levels are checked against the
   model's effective capabilities), `tools` (exactly
-  `resolveChildToolPolicy` normalization: `ask_user` dropped, `respond`
-  appended), `skills` filter, and unlisted skills' slash commands still
-  loaded (the documented root-session limitation).
+  `resolveChildToolPolicy` normalization: `ask_user` dropped, `board_read`,
+  `board_post`, and `board_wait` included), `skills` filter, and unlisted
+  skills' slash commands still loaded (the documented root-session limitation).
 - **R2 explicit-prompt** — `--system-prompt` outranks the ambient persona:
   nothing binds, nothing announces, the AGENTS.md stays ordinary project
   context.
@@ -62,7 +62,8 @@ Drive checks (LLM-driven parent sessions spawning real children):
   `model` lets an explicit spawn `model` gap-fill; a child spawned into an
   arbitrary folder loads that folder's project resources (project skill in
   the prompt, plain AGENTS.md as project context, project `.pi/extensions`
-  extension fires); messaging works (expect-response and fire-and-forget).
+  extension fires); board reads show quiet and targeted posts, and only
+  mentioned children get notices.
 - **D2 override+resurrect** — a named persona spawned into a persona
   workspace loses wholesale to the workspace (body + model pin), the override
   notice names both and the subagent tool result carries the override note;
@@ -121,8 +122,8 @@ resources). Limitations: drives are headless (`--mode rpc`) so the
 `persona-notice` TUI renderer chrome is not exercised (the notice message
 itself is); persona `model` pins on premium tiers are unexercised while the
 weekly premium allowance forbids them (add a premium-pinned persona case
-when it allows); three of resurrect's four documented error paths are not
-driven (the bogus-session-id path is) — fold into a future J2 run. The
+when it allows); the bogus-session-id case is the only resurrection error
+driven. The
 D-drives ask a real LLM for a precise tool-call sequence, so
 all oracles are structural (probe payloads, session JSONL, persistence
 files), never narration. Reload is driven through the probe's `pw-reload`

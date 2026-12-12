@@ -12,6 +12,7 @@
  *   (DR-072), so a stop stays a stop and nothing is lost.
  */
 
+import type { BoardPost } from "./team-board.js";
 import type { SubagentCard } from "./presenters.js";
 import type { ChildRef } from "./settlements.js";
 
@@ -21,6 +22,7 @@ export type Notice = Readonly<{
 	kind: NoticeKind;
 	content: string;
 	card?: SubagentCard;
+	post?: BoardPost & { board: "upstream" | "downstream" };
 	/** Exact settlements carried by this notice's text. */
 	settles?: Readonly<{ ref: ChildRef; ids: readonly string[] }>;
 }>;
@@ -33,15 +35,38 @@ export class NotificationQueue {
 	private runActive = false;
 	private waiting = false;
 	private scheduled = false;
+	private boardWait?: (reason: "notice" | "timeout" | "abort") => void;
 
 	constructor(private readonly deliver: (notices: readonly Notice[], mode: NoticeDelivery) => void) {}
 
 	queue(notice: Notice): void {
 		this.entries.push(notice);
+		this.boardWait?.("notice");
 		this.schedule();
 	}
 
-	/** True when a child message the parent has not seen is queued. */
+	/** Suspend the tool, not the model loop. The queued notice still joins the next turn. */
+	async waitForNotice(signal?: AbortSignal): Promise<boolean> {
+		signal?.throwIfAborted();
+		if (this.waiting) {throw new Error("A wait is already in progress.");}
+		if (this.entries.length > 0) {return false;}
+		this.setWaiting(true);
+		const { promise, resolve } = Promise.withResolvers<"notice" | "timeout" | "abort">();
+		this.boardWait = resolve;
+		const timer = setTimeout(() => resolve("timeout"), 300_000);
+		const abort = () => resolve("abort");
+		signal?.addEventListener("abort", abort, { once: true });
+		try {
+			const reason = await promise;
+			if (reason === "abort") {throw new DOMException("Board wait cancelled.", "AbortError");}
+			return reason === "timeout";
+		} finally {
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", abort);
+			this.boardWait = undefined;
+			this.setWaiting(false);
+		}
+	}
 	hasMessages(): boolean {
 		return this.entries.some((entry) => entry.kind === "message");
 	}
@@ -57,6 +82,7 @@ export class NotificationQueue {
 	requeue(notices: readonly Notice[]): void {
 		if (notices.length === 0) {return;}
 		this.entries = [...notices, ...this.entries];
+		this.boardWait?.("notice");
 		this.schedule();
 	}
 
@@ -87,6 +113,7 @@ export class NotificationQueue {
 	}
 
 	clear(): void {
+		this.boardWait?.("abort");
 		this.entries = [];
 	}
 

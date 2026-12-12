@@ -56,10 +56,33 @@ function textOf(content: unknown): string {
 	}).join("");
 }
 
+type BoardEntry = { source: "notice" | "board_read" | "board_post" | "board_wait"; text: string };
+
+/** Native board transcript entries, not subagent cards. */
+function boardEntry(value: unknown): BoardEntry | undefined {
+	const message = record(value);
+	if (!message) {return undefined;}
+	const text = textOf(message.content);
+	if (message.customType === "subagents" && Array.isArray(record(message.details)?.boardPosts)) {
+		return { source: "notice", text };
+	}
+	const name = message.toolName;
+	if (message.role === "toolResult" && (name === "board_read" || name === "board_post" || name === "board_wait")) {
+		return { source: name, text };
+	}
+	return undefined;
+}
+
+function boardTranscript(entries: readonly SessionEntry[]): BoardEntry[] {
+	return entries.flatMap((entry) => boardEntry(entry.type === "message" ? entry.message : entry) ?? []);
+}
+
 type CallState = { toolName: string; args: JsonObject; argsComplete: boolean; execution: SubagentToolExecution };
 
 /** Presents one session's native events the way a live Pimote surface does. */
 class LiveRecorder {
+	readonly board: BoardEntry[] = [];
+	readonly boardOffset: number;
 	readonly cards = new Map<string, SubagentPresentation[] | SubagentPresentation | undefined>();
 	readonly history = new Map<string, (SubagentPresentation | undefined)[]>();
 	private readonly calls = new Map<string, CallState>();
@@ -70,6 +93,7 @@ class LiveRecorder {
 		private readonly ownerPath: AgentPath,
 		existingEntries: readonly SessionEntry[] = [],
 	) {
+		this.boardOffset = boardTranscript(existingEntries).length;
 		this.customIndex = existingEntries.filter((entry) => this.isPresentedCustomEntry(entry)).length;
 	}
 
@@ -111,6 +135,8 @@ class LiveRecorder {
 	private messageEnd(message: unknown): void {
 		const value = record(message);
 		if (!value) {return;}
+		const native = boardEntry(value);
+		if (native) {this.board.push(native);}
 		if (value.role === "assistant") {
 			const failed = value.stopReason === "aborted" || value.stopReason === "error";
 			for (const part of Array.isArray(value.content) ? value.content : []) {
@@ -139,7 +165,7 @@ class LiveRecorder {
 				content: textOf(value.content),
 				...(value.details !== undefined ? { details: value.details as Json } : undefined),
 			})));
-			this.cards.set(key, cards as SubagentPresentation[] | undefined);
+			if (cards || native?.source !== "notice") {this.cards.set(key, cards as SubagentPresentation[] | undefined);}
 		}
 	}
 
@@ -182,7 +208,9 @@ function reloadCards(presenters: SubagentPresenters, ownerPath: AgentPath, entri
 				content: textOf(entry.content),
 				...(entry.details !== undefined ? { details: entry.details as Json } : undefined),
 			};
-			cards.set(`custom:${customIndex++}`, wire(presenters.presentMessage(wire(input))));
+			const key = `custom:${customIndex++}`;
+			const presented = wire(presenters.presentMessage(wire(input)));
+			if (presented || !boardEntry(entry)) {cards.set(key, presented);}
 			continue;
 		}
 		if (entry.type !== "message") {continue;}
@@ -212,7 +240,6 @@ type ChildTurn = Readonly<{ id: string; last: Message; signal: AbortSignal | und
 type ChildScript = (turn: ChildTurn) => Reply | undefined;
 
 const IDENTITY = /<subagent_identity>\s*<id>([^<]+)<\/id>/;
-const CORRELATION = /correlation_id="([^"]+)" response_expected="true"/;
 
 function lastTextOf(message: Message): string {
 	return textOf((message as { content?: unknown }).content);
@@ -226,11 +253,7 @@ function untilAborted(signal: AbortSignal | undefined): Promise<void> {
 	});
 }
 
-/**
- * The model for the root and every child. The root answers `step:<name>`
- * prompts with that step's tool calls and acknowledges anything else. A child
- * answers its task with text and an expected-response message with `respond`.
- */
+/** The root follows step prompts; child scripts can override the default text reply. */
 class ScriptedModel {
 	readonly steps = new Map<string, () => Reply>();
 	readonly childScripts = new Map<string, ChildScript>();
@@ -265,13 +288,6 @@ class ScriptedModel {
 
 function defaultChildReply(id: string, last: Message): AssistantMessage {
 	if (last.role === "toolResult") {return fauxAssistantMessage(`${id} finished`);}
-	const correlation = CORRELATION.exec(lastTextOf(last))?.[1];
-	if (correlation) {
-		return fauxAssistantMessage(
-			[fauxToolCall("respond", { correlationId: correlation, message: `${id} answers: the build is green and all checks pass` })],
-			{ stopReason: "toolUse" },
-		);
-	}
 	return fauxAssistantMessage(`${id} completed the task`);
 }
 
@@ -317,7 +333,12 @@ class RootHarness {
 					],
 				},
 			});
-			const result = await createAgentSessionFromServices({ services, sessionManager: options.sessionManager, sessionStartEvent: options.sessionStartEvent });
+			const result = await createAgentSessionFromServices({
+				services,
+				model: services.modelRuntime.getModel("faux", "faux-1"),
+				sessionManager: options.sessionManager,
+				sessionStartEvent: options.sessionStartEvent,
+			});
 			return { ...result, services, diagnostics: services.diagnostics };
 		};
 		const runtime = await createAgentSessionRuntime(createRuntime, {
@@ -447,7 +468,9 @@ function expectNoCorrelationIds(...maps: Map<string, unknown>[]): void {
 
 /** Root parity: every saved card has a live card and both are equal. */
 function expectRootParity(harness: RootHarness): void {
-	const reloaded = reloadCards(harness.presenters, [], harness.session.sessionManager.getEntries());
+	const entries = harness.session.sessionManager.getEntries();
+	expect(harness.recorder.board).toEqual(boardTranscript(entries));
+	const reloaded = reloadCards(harness.presenters, [], entries);
 	expect([...harness.recorder.cards.keys()].toSorted()).toEqual([...reloaded.keys()].toSorted());
 	expectParity(harness.recorder.cards, reloaded);
 	expectNoCorrelationIds(harness.recorder.cards, harness.recorder.history, reloaded);
@@ -458,7 +481,9 @@ function expectChildParity(harness: RootHarness): void {
 	for (const child of harness.children.values()) {
 		const file = child.session.sessionFile;
 		if (!file) {continue;}
-		const reloaded = reloadCards(harness.presenters, child.path, SessionManager.open(file).getEntries());
+		const entries = SessionManager.open(file).getEntries();
+		expect(boardTranscript(entries).slice(child.recorder.boardOffset)).toEqual(child.recorder.board);
+		const reloaded = reloadCards(harness.presenters, child.path, entries);
 		expectParity(child.recorder.cards, reloaded);
 		expectNoCorrelationIds(child.recorder.cards, child.recorder.history, reloaded);
 	}
@@ -672,47 +697,67 @@ describe("subagent presenters round trip", () => {
 		expectChildParity(root);
 	});
 
-	it("keeps a fire-and-forget send equal live and reloaded", async () => {
+	it("keeps posts, mentions and board reads native in both live and saved transcripts", async () => {
 		const root = await startWithWorker();
-		model.steps.set("tell", () => calls(["send", { to: "worker", message: "rebase onto main" }]));
+		model.childScripts.set("worker", ({ last }) => last.role === "toolResult"
+			? fauxAssistantMessage("read the update")
+			: calls(["board_read", {}]));
+		const message = "@worker rebase onto main";
+		model.steps.set("tell", () => calls(["board_post", { message }]));
 		await root.step("tell");
 		await root.quiesce();
 
-		expect(toolCard(root, "send")).toMatchObject({ state: "complete", data: { result: { phase: "complete" } } });
-		const worker = root.children.get("worker");
-		expect(cardsOf(worker?.recorder.cards ?? new Map(), "message_received")).toEqual([
-			expect.objectContaining({ path: ["worker"], data: expect.objectContaining({ parameters: { from: [], message: "rebase onto main", expectResponse: false } }) }),
+		expect(root.recorder.board).toMatchObject([{ source: "board_post" }]);
+		const posted = JSON.parse(root.recorder.board[0].text);
+		expect(posted).toMatchObject({
+			board: "downstream",
+			post: { author: "parent", sequence: 2, message, mentions: ["worker"] },
+		});
+		const worker = root.children.get("worker")!;
+		expect(worker.recorder.board).toMatchObject([
+			{ source: "notice", text: expect.stringContaining('<board_post board="upstream" from="parent" sequence="2">') },
+			{ source: "board_read" },
 		]);
+		expect(worker.recorder.board[0].text).toContain(message);
+		expect(JSON.parse(worker.recorder.board[1].text)).toMatchObject({
+			board: "upstream", latest: 2, posts: [{ kind: "assignment" }, posted.post],
+		});
+		expect(cardsOf(worker.recorder.cards)).toEqual([]);
+		expect(toolCard(root, "board_post")).toBeUndefined();
+		expect(cardsOf(root.recorder.cards, "completion")).toHaveLength(2);
 		expectRootParity(root);
 		expectChildParity(root);
 	});
 
-	it("streams a blocking send answered by respond and keeps it equal live and reloaded", async () => {
-		const root = await startWithWorker();
-		const gate = deferred();
-		model.gates.set("worker", gate.promise);
-		model.steps.set("ask", () => calls(["send", { to: "worker", message: "is the build green?", expectResponse: true }]));
-		const asked = root.step("ask");
-		await waitFor(() => (toolCard(root, "send")?.data.result as { phase?: string } | undefined)?.phase === "waiting");
-		const progress = root.presenters.runningToolProgress({ sessionId: root.session.sessionId, toolCallId: lastCallId(root, "send") ?? "" });
-		expect(progress).toMatchObject({ subagent: { kind: "send", data: { result: { phase: "waiting" } } } });
-		expect(JSON.stringify(progress)).not.toMatch(/corr-/);
-		gate.resolve();
-		await asked;
+	it("keeps a child parked until a human mentions it, then delivers the result separately", async () => {
+		const root = await start();
+		model.childScripts.set("worker", ({ last }) => lastTextOf(last) === "check the build"
+			? calls(["board_wait", {}])
+			: fauxAssistantMessage("checked with approval"));
+		model.steps.set("spawn", SPAWN_WORKER);
+		await root.step("spawn");
+		await waitFor(() => root.node("worker")?.state === "waiting");
+		const boards = root.provider.boards!;
+		const [{ boardId }] = boards.list();
+		await boards.post({ boardId, message: "still deciding" });
+		expect(root.node("worker")?.state).toBe("waiting");
+		expect(cardsOf(root.recorder.cards, "completion")).toEqual([]);
+
+		await boards.post({ boardId, message: "@worker approved" });
 		await root.quiesce();
 
-		const phases = historyOf(root, "send").map((card) => (card.data.result as { phase?: string }).phase);
-		expect(phases).toEqual(expect.arrayContaining(["sending", "waiting", "responding", "complete"]));
-		const responding = historyOf(root, "send").filter((card) => (card.data.result as { phase?: string }).phase === "responding");
-		expect(responding.at(0)?.state).toBe("active");
-		expect(toolCard(root, "send")).toMatchObject({
-			state: "complete",
-			data: { result: { phase: "complete", response: "worker answers: the build is green and all checks pass" } },
-		});
-		expect(root.presenters.runningToolProgress({ sessionId: root.session.sessionId, toolCallId: lastCallId(root, "send") ?? "" })).toBeUndefined();
-		const worker = root.children.get("worker");
-		expect(cardsOf(worker?.recorder.cards ?? new Map(), "respond")).toEqual([
-			expect.objectContaining({ state: "complete", data: expect.objectContaining({ parameters: { to: [], message: "worker answers: the build is green and all checks pass" } }) }),
+		const worker = root.children.get("worker")!;
+		expect(worker.recorder.board).toMatchObject([
+			{ source: "board_wait" },
+			{ source: "notice", text: expect.stringContaining('<board_post board="upstream" from="user" sequence="3">') },
+		]);
+		expect(worker.recorder.board[1].text).toContain("@worker approved");
+		expect(cardsOf(worker.recorder.cards)).toEqual([]);
+		expect(cardsOf(root.recorder.cards, "completion")).toMatchObject([
+			{ data: { result: { output: "checked with approval" } } },
+		]);
+		expect(boards.read({ boardId })).toMatchObject([
+			{ kind: "assignment" }, { message: "still deciding" }, { message: "@worker approved" },
 		]);
 		expectRootParity(root);
 		expectChildParity(root);
@@ -738,6 +783,40 @@ describe("subagent presenters round trip", () => {
 			state: "complete",
 			data: { result: { statuses: [expect.objectContaining({ path: ["worker"], state: "idle", output: "worker completed the task" })] } },
 		});
+		expectRootParity(root);
+		expectChildParity(root);
+	});
+
+	it("interrupts a live await on a human mention without consuming the child's later result", async () => {
+		const root = await start();
+		const gate = deferred();
+		model.gates.set("worker", gate.promise);
+		model.steps.set("spawn", SPAWN_WORKER);
+		model.steps.set("wait", () => calls(["await_agents", { agents: ["worker"] }]));
+		await root.step("spawn");
+		const waited = root.step("wait");
+		const progress = () => root.presenters.runningToolProgress({
+			sessionId: root.session.sessionId, toolCallId: lastCallId(root, "await_agents") ?? "",
+		});
+		try {
+			await waitFor(() => progress() !== undefined);
+			expect(progress()).toMatchObject({ subagent: { kind: "await", state: "active" } });
+			const boards = root.provider.boards!;
+			const [{ boardId }] = boards.list();
+			await boards.post({ boardId, message: "@parent please review" });
+			await waitFor(() => toolCard(root, "await_agents")?.state === "complete");
+			await waited;
+			expect(progress()).toBeUndefined();
+			expect(toolCard(root, "await_agents")).toMatchObject({ data: { result: { interrupted: true } } });
+			expect(root.recorder.board).toEqual([{ source: "notice", text: expect.stringContaining("@parent please review") }]);
+			expect(cardsOf(root.recorder.cards, "completion")).toEqual([]);
+		} finally {
+			gate.resolve();
+		}
+		await root.quiesce();
+		expect(cardsOf(root.recorder.cards, "completion")).toMatchObject([
+			{ data: { result: { output: "worker completed the task" } } },
+		]);
 		expectRootParity(root);
 		expectChildParity(root);
 	});
@@ -779,7 +858,7 @@ describe("subagent presenters round trip", () => {
 		await root.quiesce();
 		const removed = toolCard(root, "teardown")?.data.result as { affectedAgents: { sessionId: string }[] };
 		const sessionId = removed.affectedAgents[0]?.sessionId;
-		model.steps.set("revive", () => calls(["resurrect", { agents: [{ id: "worker", sessionId, task: "resume the check", channels: [] }] }]));
+		model.steps.set("revive", () => calls(["resurrect", { agents: [{ id: "worker", sessionId, task: "resume the check" }] }]));
 		await root.step("revive");
 		await root.quiesce();
 
@@ -792,51 +871,66 @@ describe("subagent presenters round trip", () => {
 		expectChildParity(root);
 	});
 
-	it("keeps a blocking send aborted by the user equal live and reloaded", async () => {
-		const root = await startWithWorker();
-		const gate = deferred();
-		model.gates.set("worker", gate.promise);
-		model.steps.set("ask", () => calls(["send", { to: "worker", message: "is the build green?", expectResponse: true }]));
-		const asked = root.step("ask");
-		await waitFor(() => (toolCard(root, "send")?.data.result as { phase?: string } | undefined)?.phase === "waiting");
-		await root.session.abort();
-		await asked;
-		expect(toolCard(root, "send")).toMatchObject({ kind: "send", state: "aborted" });
-		gate.resolve();
+	it("interrupts a board wait and still wakes the child on a later mention", async () => {
+		const root = await start();
+		model.childScripts.set("worker", ({ last }) => lastTextOf(last) === "check the build"
+			? calls(["board_wait", {}])
+			: fauxAssistantMessage("finished after restart"));
+		model.steps.set("spawn", SPAWN_WORKER);
+		model.steps.set("stop", () => calls(["interrupt", { agents: ["worker"] }]));
+		model.steps.set("restart", () => calls(["board_post", { message: "@worker continue" }]));
+		await root.step("spawn");
+		await waitFor(() => root.node("worker")?.state === "waiting");
+		await root.step("stop");
 		await root.quiesce();
 
-		expect(cardsOf(root.recorder.cards, "message_received")).toEqual([
-			expect.objectContaining({ data: expect.objectContaining({ parameters: expect.objectContaining({ from: ["worker"] }) }) }),
+		expect(toolCard(root, "interrupt")).toMatchObject({
+			state: "complete", data: { result: { interrupted: [{ path: ["worker"] }] } },
+		});
+		await root.step("restart");
+		await root.quiesce();
+		const worker = root.children.get("worker")!;
+		expect(worker.recorder.board.filter((entry) => entry.source === "notice")).toEqual([
+			{ source: "notice", text: expect.stringContaining("@worker continue") },
 		]);
+		expect(cardsOf(root.recorder.cards, "completion").at(-1)).toMatchObject({
+			data: { result: { output: "finished after restart" } },
+		});
 		expectRootParity(root);
 		expectChildParity(root);
 	});
 
 	it("keeps a validation error equal live and reloaded", async () => {
 		const root = await start();
-		model.steps.set("invalid", () => calls(["send", { message: "no target" }]));
+		model.steps.set("invalid", () => calls(["fork", { task: "no id" }]));
 		await root.step("invalid");
 		await root.quiesce();
 
-		expect(toolCard(root, "send")).toMatchObject({ kind: "send", state: "error", data: { result: { error: expect.any(String) } } });
+		expect(toolCard(root, "fork")).toMatchObject({ kind: "delegation", state: "error", data: { result: { error: expect.any(String) } } });
 		expectRootParity(root);
 	});
 
 	it("keeps a call cut off by a model error equal live and reloaded", async () => {
 		const root = await start();
 		model.steps.set("broken", () => fauxAssistantMessage(
-			[fauxToolCall("send", { to: "worker", message: "never delivered" })],
+			[fauxToolCall("fork", { id: "worker", task: "never delegated" })],
 			{ stopReason: "error", errorMessage: "connection reset" },
 		));
 		await root.step("broken");
 		await root.quiesce();
 
-		expect(toolCard(root, "send")).toMatchObject({ kind: "send", state: "aborted" });
+		expect(toolCard(root, "fork")).toMatchObject({ kind: "delegation", state: "aborted" });
 		expectRootParity(root);
 	});
 
-	it("keeps old and new cards equal after the parent session resumes", async () => {
+	it("resumes the ordered board without replaying assignments or mentions and keeps old and new cards equal", async () => {
 		const first = await startWithWorker();
+		model.steps.set("tell", () => calls(["board_post", { message: "@worker rebase onto main" }]));
+		await first.step("tell");
+		await first.quiesce();
+		const [{ boardId }] = first.provider.boards!.list();
+		const history = first.provider.boards!.read({ boardId });
+		expect(history).toHaveLength(2);
 		const sessionFile = first.session.sessionFile;
 		if (!sessionFile) {throw new Error("The root session has no file");}
 		const before = new Map(first.recorder.cards);
@@ -846,16 +940,51 @@ describe("subagent presenters round trip", () => {
 		const root = await RootHarness.open(workspace, model, SessionManager.open(sessionFile, workspace.sessionDir), "resume");
 		harness = root;
 		await root.quiesce();
-		model.steps.set("tell", () => calls(["send", { to: "worker", message: "rebase onto main" }]));
-		await root.step("tell");
+		const boards = root.provider.boards!;
+		expect(boards.read({ boardId })).toEqual(history);
+		expect(root.children.get("worker")!.recorder.board).toEqual([]);
+		expect(cardsOf(root.recorder.cards, "completion")).toEqual([]);
+		model.steps.set("check", () => calls(["board_post", { message: "@worker check again" }]));
+		await root.step("check");
 		await root.quiesce();
 
-		expect(toolCard(root, "send")).toMatchObject({ state: "complete" });
+		expect(boards.read({ boardId })).toMatchObject([...history, { sequence: 3, message: "@worker check again" }]);
+		expect(cardsOf(root.recorder.cards, "completion")).toHaveLength(1);
+		expect(boardTranscript(root.session.sessionManager.getEntries())).toEqual([...first.recorder.board, ...root.recorder.board]);
 		const reloaded = reloadCards(root.presenters, [], root.session.sessionManager.getEntries());
 		expect([...before.keys(), ...root.recorder.cards.keys()].toSorted()).toEqual([...reloaded.keys()].toSorted());
 		expectParity(before, reloaded);
 		expectParity(root.recorder.cards, reloaded);
 		expectNoCorrelationIds(before, root.recorder.cards, root.recorder.history, reloaded);
+		expectChildParity(root);
+	});
+
+	it("retires a nested board when its owner is removed, even if the path is reused", async () => {
+		const root = await start();
+		model.childScripts.set("worker", ({ last }) => lastTextOf(last) === "check the build"
+			? calls(["subagent", { agents: [{ id: "scout", task: "inspect the build" }] }])
+			: fauxAssistantMessage("worker done"));
+		model.steps.set("spawn", SPAWN_WORKER);
+		await root.step("spawn");
+		await root.quiesce();
+
+		const boards = root.provider.boards!;
+		const nested = () => boards.list().find((board) => board.parentPath.join("/") === "worker");
+		const { boardId } = nested()!;
+		await boards.post({ boardId, message: "old team only" });
+		await root.provider.teardown(root.node("worker")!);
+		expect(nested()).toBeUndefined();
+
+		await root.step("spawn");
+		await root.quiesce();
+		const replacement = nested()!;
+		expect(replacement.boardId).not.toBe(boardId);
+		await expect(boards.post({ boardId, message: "@all late post" })).rejects.toThrow();
+		expect(() => boards.read({ boardId })).toThrow();
+		expect(boards.read({ boardId: replacement.boardId })).toMatchObject([
+			{ sequence: 1, kind: "assignment", mentions: ["scout"] },
+		]);
+		expectRootParity(root);
 		expectChildParity(root);
 	});
 });
@@ -1458,7 +1587,7 @@ it("reports a released replacement through a wait that claims its queued notice,
 	childGate.resolve();
 	await waitFor(() => root.provider.snapshot().nodes[0]?.heldSettlement === "idle");
 	model.childScripts.set("worker", () => fauxAssistantMessage("replacement answer"));
-	model.steps.set("restart", () => calls(["send", { to: "worker", message: "try again" }]));
+	model.steps.set("restart", () => calls(["board_post", { message: "@worker try again" }]));
 	await root.step("restart");
 	await waitFor(() => root.provider.snapshot().nodes[0]?.heldSettlement === "idle");
 	const awaitGate = deferred();
@@ -1553,7 +1682,7 @@ it("does not report a stop for a run the stop never cancelled", async () => {
 		}
 	});
 	model.childScripts.set("worker", () => fauxAssistantMessage("real un-aborted response"));
-	model.steps.set("restart", () => calls(["send", { to: "worker", message: "try again" }]));
+	model.steps.set("restart", () => calls(["board_post", { message: "@worker try again" }]));
 	try {
 		await root.step("restart");
 		await stop;

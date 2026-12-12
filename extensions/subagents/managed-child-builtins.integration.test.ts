@@ -8,7 +8,8 @@ import { resolveChildToolPolicy } from "./child-tool-policy.js";
 import { SubagentControlPort } from "./control-port.js";
 import { createManagedChildSession } from "./managed-child-session.js";
 import type { ChildSessionConfig, ChildSessionHooks, ManagedChildSession } from "./managed-child-session.js";
-import type { MessagePort } from "./message-router.js";
+import { BoardDirectory } from "./team-board.js";
+import type { BoardPort } from "./team-board.js";
 import { RunningToolProgress } from "./tool-progress.js";
 
 const serverPath = fileURLToPath(new URL("./fixtures/mcp-test-server.mjs", import.meta.url));
@@ -102,9 +103,9 @@ async function createChild(options: Options = {}) {
 			kind: "child",
 			registry,
 			path: ["worker"],
-			identity: { id: "worker", task: "work", channels: ["parent"] },
-			uplink: { subscribe: () => () => undefined } as unknown as MessagePort,
-			services: { control: new SubagentControlPort(), toolProgress: new RunningToolProgress(), trackRestore: () => undefined, publishTurnStart: async () => undefined, publishTurnEnd: async () => undefined },
+			identity: { id: "worker", task: "work" },
+			uplink: { subscribe: () => () => undefined } as unknown as BoardPort,
+			services: { boards: new BoardDirectory(), control: new SubagentControlPort(), toolProgress: new RunningToolProgress(), trackRestore: () => undefined, publishTurnStart: async () => undefined, publishTurnEnd: async () => undefined },
 		},
 		toolPolicy: options.toolPolicy ?? resolveChildToolPolicy({ kind: "default" }),
 		skillPaths: [],
@@ -182,7 +183,7 @@ describe("managed child built-in extensions", () => {
 		expect(child.session.extensionRunner.getCommand("mcp")).toBeDefined();
 		await waitForTool(child, "mcp__canvas__paint");
 		await waitForTool(child, "mcp__canvas__locate");
-		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["codemode", "tool_search", "respond"]));
+		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["codemode", "tool_search", "board_read", "board_post", "board_wait"]));
 		expect(child.session.getActiveToolNames()).not.toContain("ask_user");
 
 		const model = child.session.modelRuntime.getModel("mock", "mock");
@@ -207,7 +208,7 @@ describe("managed child built-in extensions", () => {
 		await child.runtime.newSession();
 		expect(child.session).not.toBe(previousSession);
 		await waitForTool(child, "mcp__canvas__paint");
-		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["codemode", "respond"]));
+		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["codemode", "board_read", "board_post", "board_wait"]));
 	}, 30_000);
 
 	it("loads MCP servers from agent and trusted project configuration", async () => {
@@ -234,7 +235,7 @@ describe("managed child built-in extensions", () => {
 			: child.session.getAllTools().some((tool) => tool.name === (name === "tool-search" ? "tool_search" : name));
 		expect(hasBuiltin(disabled)).toBe(false);
 		for (const name of present) {expect(hasBuiltin(name)).toBe(true);}
-		expect(child.session.getActiveToolNames()).toContain("respond");
+		expect(child.session.getActiveToolNames()).toContain("board_post");
 	});
 
 	it("lets discovered extensions replace the built-ins without conflicts", async () => {
@@ -246,7 +247,7 @@ describe("managed child built-in extensions", () => {
 			const result = await activeTool(child, name).execute(`replacement-${name}`, {});
 			expect(JSON.stringify(result.content)).toContain(`replacement ${name}`);
 		}
-		expect(child.session.getActiveToolNames()).toContain("respond");
+		expect(child.session.getActiveToolNames()).toContain("board_post");
 		expect(diagnostics).not.toEqual(expect.arrayContaining([expect.stringMatching(/conflict/i)]));
 	});
 
@@ -258,7 +259,7 @@ describe("managed child built-in extensions", () => {
 		});
 		expect(child.session.extensionRunner.getCommand("mcp")).toBeDefined();
 		await waitForTool(child, "mcp__canvas__paint");
-		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["read", "respond"]));
+		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["read", "board_read", "board_post", "board_wait"]));
 		for (const name of ["codemode", "tool_search", "ask_user", "mcp__canvas__paint"]) {
 			expect(child.session.getActiveToolNames()).not.toContain(name);
 		}
@@ -276,7 +277,7 @@ describe("managed child built-in extensions", () => {
 		});
 		expect(child.session.extensionRunner.getCommand("mcp")).toBeDefined();
 		await waitForTool(child, "mcp__canvas__paint");
-		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["read", "respond", "mcp__canvas__paint"]));
+		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["read", "board_read", "board_post", "board_wait", "mcp__canvas__paint"]));
 		for (const name of ["codemode", "tool_search", "ask_user", "mcp__canvas__locate"]) {
 			expect(child.session.getActiveToolNames()).not.toContain(name);
 		}

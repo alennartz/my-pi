@@ -18,27 +18,26 @@ register them here.
 ### Direct tool driver (no separate file)
 
 **Purpose:** Drive the subagents extension's tool surface
-(`subagent`, `fork`, `send`, `teardown`, `resurrect`, `await_agents`,
-`interrupt`) from the parent pi process that has this repo loaded as a pi
-package. Works because the parent agent already has the tools registered.
+(`subagent`, `fork`, `board_read`, `board_post`, `board_wait`, `teardown`,
+`resurrect`, `await_agents`, `interrupt`) from a parent pi process with
+this package loaded.
 
 **Invocation:** Inside a pi session where this package is installed (or run
 from the repo root with the local package surfaced via `.pi/settings.json`),
 the manual-test agent simply calls the tools as it normally would. The
-parent's transcript captures the system's responses (XML completion
-reports, error messages) verbatim — that transcript IS the test log.
+parent's transcript captures tool results and notices verbatim.
 
 **Inputs:** tool calls and their arguments.
 
-**Outputs:** XML envelopes (`<agent_idle>`, `<group_complete>`,
-`<agent_message>`), tool-error strings, and side effects observable via
-`check_status`.
+**Outputs:** Board history and membership, `<board_post>` mention notices,
+child results from `await_agents` or `<agent_idle>`, teardown reports, and
+errors.
 
 **Prerequisites:** A pi process with the subagents extension loaded
 (automatic when this package is the active pi package). Child sessions run
 in-process through the pi SDK; no child `pi --mode rpc` process is required.
 
-**Use for:** any topic that touches subagent lifecycle (spawn, message,
+**Use for:** any topic that touches subagent lifecycle (spawn, boards,
 teardown, resurrect, fork, await, interrupt). Limitations: only exercises
 the in-process path. Cross-restart resume (parent killed and resumed) is now
 covered by the `resume-restore` tool below.

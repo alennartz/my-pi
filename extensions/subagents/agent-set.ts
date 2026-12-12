@@ -1,7 +1,7 @@
 /**
  * Immediate-child orchestration over registry-owned SDK sessions.
  *
- * This manager owns parent-local topology, routing, persistence, and status
+ * This manager owns the team board, persistence, and status
  * projection policy. The shared registry owns every live child runtime and
  * canonical operational snapshot.
  */
@@ -32,14 +32,13 @@ import { loadWorkspacePersona } from '../persona-workspaces/declaration.ts';
 import type { PersonaDeclaration } from '../persona-workspaces/declaration.ts';
 import { appendAgentAdded, appendAgentHold, appendAgentRemoved, appendRemovedSettlementsCommitted, ensurePersistence, findAgentRecordBySessionId, getPersistencePaths, loadPersistedAgents, pruneInvalidPersistedAgents } from './persistence.js';
 import type { PersistedAgentRecord, PersistencePaths } from './persistence.js';
-import type { AgentChannelSpec } from './channels.js';
-import { MessageRouter } from './message-router.js';
-import type { MessagePort, RoutedMessage } from './message-router.js';
+import { assertMemberName, TeamBoard } from "./team-board.js";
+import type { BoardDirectory, BoardPort, BoardPost } from "./team-board.js";
 import { parseSessionSnapshot } from "./session-snapshot.js";
 import { MIRRORED_USAGE_KIND } from "./session-usage.js";
 import { activityPreview, formatTokenCount } from "./format.js";
 import { stripThinkingSuffix } from "./model-tiers.js";
-import { serializeAgentMessage, serializeAgentTorndown, serializeGroupTorndown, serializeSubagentIdentity } from './messages.js';
+import { serializeAgentTorndown, serializeGroupTorndown, serializeSubagentIdentity } from './messages.js';
 import type { ActiveAgentsCompleteData, AgentCompleteData } from './messages.js';
 import { isZeroUsage } from "./tool-results.js";
 import type { TeardownAgentData } from "./tool-results.js";
@@ -102,7 +101,7 @@ export function loadActivePersona(
 }
 
 /**
- * `idle` and `errored` are both settled-with-a-live-session: a later send
+ * `idle` and `errored` are both settled-with-a-live-session: a later mention
  * revives either one. `errored` only records that the last run ended badly.
  * `dead` is the single terminal state — the child runtime is gone and the id
  * is unreachable until teardown + resurrect replaces it.
@@ -179,7 +178,6 @@ export interface AgentStatus {
 	persona?: string;
 	personaIcon?: string;
 	task: string;
-	channels: string[];
 	lastActivity?: string;
 	usage: AgentUsage;
 	model?: string;
@@ -188,13 +186,9 @@ export interface AgentStatus {
 	lastOutput?: string;
 	/** Error from the last errored run, surfaced in idle notifications. */
 	lastError?: string;
-	pendingCorrelations: string[];
 	lastTurnInput: number;
 	contextWindow?: number;
 	hasSubgroup: boolean;
-	waitingFor: string[];
-	/** Root-relative waiting targets for provider projections. */
-	waitingForPaths?: AgentPath[];
 }
 
 /**
@@ -209,12 +203,11 @@ interface AgentEntry {
 	readonly persona?: string;
 	readonly personaIcon?: string;
 	readonly task: string;
-	readonly channels: string[];
 	readonly kind: AgentSpec["kind"];
 	readonly cwd?: string;
 	readonly forkTools?: string[];
 	readonly forkSkillPaths?: string[];
-	readonly port: MessagePort;
+	readonly port: BoardPort;
 	readonly seenAssistantMessages: WeakSet<object>;
 	/** Usage at entry creation: zero for spawns and resurrects, replayed usage for parent-session restores. Teardown deltas subtract it. */
 	readonly usageBaseline: AgentUsage;
@@ -250,12 +243,12 @@ export interface SubagentManagerOptions {
 	onAgentRestored?: (ref: ChildRef, hold: HoldRecord) => void;
 	/** The user sets or clears the hold on a validated child. */
 	onSetHold?: (ref: ChildRef, held: boolean) => void;
-	onParentMessage: (port: MessagePort, xml: string, message: RoutedMessage) => void;
+	boards: BoardDirectory;
+	onParentMessage: (post: BoardPost) => void;
+	onDiagnostic: (id: string, message: string) => void;
 }
 
 type AggregateUsage = { input: number; output: number; cost: number };
-
-type RemovedCorrelationTarget = { local: string[]; paths: AgentPath[] };
 
 type TeardownNode = { snapshot: AgentNodeSnapshot; answers: readonly Settlement[] };
 type TeardownReport = { text: string; nodes: readonly TeardownNode[]; agents: TeardownAgentData[]; empty: boolean; receipts: readonly string[] };
@@ -264,10 +257,8 @@ type GuardedTeardown = { result: SubagentTeardownResult; report?: TeardownReport
 export class SubagentManager {
 	private entries: AgentEntry[] = [];
 	private readonly pendingEntries = new Set<AgentEntry>();
-	private readonly router: MessageRouter;
-	private readonly parentPort: MessagePort;
+	readonly board: TeamBoard;
 	private readonly opts: SubagentManagerOptions;
-	private readonly correlationToTarget = new Map<string, { localId: string; path: AgentPath }>();
 	private sessionDir: string | null = null;
 	private persistence: PersistencePaths | null = null;
 	private restoring = false;
@@ -277,13 +268,12 @@ export class SubagentManager {
 
 	constructor(opts: SubagentManagerOptions) {
 		this.opts = opts;
-		this.router = new MessageRouter({
-			onBlockingSendStart: (from, to, correlationId) => this.markAgentWaiting(from, correlationId, to),
-			onBlockingSendEnd: (from, correlationId) => this.clearAgentWaiting(from, correlationId),
-			onMessageDelivery: (to) => this.markRecipientActive(to),
-		});
-		this.parentPort = this.router.connect("parent");
-		this.parentPort.subscribe((message) => this.deliverParentMessage(message));
+		this.board = new TeamBoard(
+			opts.boards, opts.ownerPath, opts.parentSessionFile,
+			(id) => this.markRecipientActive(id),
+			(operation) => this.serializeMutation(operation),
+		);
+		this.board.parent.subscribe(opts.onParentMessage);
 	}
 
 	private markRecipientActive(id: string): void {
@@ -379,19 +369,6 @@ export class SubagentManager {
 
 	hasAgents(): boolean {
 		return this.opts.registry.listChildren(this.opts.ownerPath).length > 0;
-	}
-
-	/** Parent endpoint for this manager's local routing namespace. */
-	getParentPort(): MessagePort {
-		return this.parentPort;
-	}
-
-	/**
-	 * Children that cannot settle until this parent answers: blocked on it
-	 * directly, or through a chain of live blocking sends.
-	 */
-	getBlockedSenders(): { from: string; correlationId: string }[] {
-		return this.router.blockedOn("parent");
 	}
 
 	/**
@@ -511,19 +488,9 @@ export class SubagentManager {
 
 		try {
 			this.ensureSessionDirectory();
-			this.router.addAgents(
-				agents.map(channelSpec),
-				new Set(agents.values().filter((agent) => agent.kind === "fork").map((agent) => agent.id)),
-			);
-
-			const ports = new Map<string, MessagePort>();
-			for (const spec of agents) {
-				ports.set(spec.id, this.router.connect(spec.id));
-			}
-
 			const requests: CreateAgentNodeRequest[] = [];
 			for (const spec of agents) {
-				const entry = this.createEntry(spec, required(ports.get(spec.id), "agent port"), agents);
+				const entry = this.createEntry(spec);
 				createdEntries.push(entry);
 				this.pendingEntries.add(entry);
 				requests.push(this.createNodeRequest(spec, agentConfigs, entry, agents));
@@ -552,6 +519,7 @@ export class SubagentManager {
 				}
 			}
 
+			this.board.activate(createdEntries, this.restoring);
 			for (const entry of createdEntries) {
 				if (entry.completionPending) {
 					entry.completionPending = false;
@@ -582,7 +550,7 @@ export class SubagentManager {
 			for (const entry of createdEntries) {
 				this.pendingEntries.delete(entry);
 			}
-			for (const spec of agents) {this.router.removeAgent(spec.id);}
+			for (const entry of createdEntries) {this.board.leave(entry.id);}
 			throw error;
 		}
 	}
@@ -606,7 +574,15 @@ export class SubagentManager {
 			const path = childAgentPath(this.opts.ownerPath, removal.id);
 			this.opts.onRemovalRestored?.({ path, incarnation: removal.incarnation }, removal.pending);
 		}
-		const survivors = pruneInvalidPersistedAgents(persisted.paths, persisted.agents, isValidCwd);
+		const survivors = pruneInvalidPersistedAgents(persisted.paths, persisted.agents, isValidCwd).filter((agent) => {
+			try {
+				assertMemberName(agent.id);
+				return true;
+			} catch (error) {
+				console.warn(`[subagents] Cannot restore ${agent.sessionId ?? agent.sessionFile}. Resurrect it under a valid id.`, error);
+				return false;
+			}
+		});
 		if (survivors.length === 0) {return;}
 		this.restoring = true;
 		for (const agent of survivors) {
@@ -641,12 +617,8 @@ export class SubagentManager {
 		const entries = this.entries;
 		this.entries = [];
 
-		for (const entry of entries) {
-			this.router.removeAgent(entry.id);
-		}
+		this.board.close();
 		await Promise.all(entries.map((entry) => this.opts.registry.remove(entry.path)));
-		this.correlationToTarget.clear();
-		this.router.close();
 	}
 
 	/** Resolve a child session UUID to a session file within this parent's directory. */
@@ -691,7 +663,7 @@ export class SubagentManager {
 	private assertSpawnableIds(agents: AgentSpec[]): void {
 		const ids = new Set<string>();
 		for (const agent of agents) {
-			if (agent.id === "parent") {throw new Error('"parent" is a reserved agent id');}
+			assertMemberName(agent.id);
 			if (ids.has(agent.id)) {throw new Error(`Duplicate agent id: "${agent.id}"`);}
 			ids.add(agent.id);
 			if (this.opts.registry.get(childAgentPath(this.opts.ownerPath, agent.id))) {
@@ -700,12 +672,7 @@ export class SubagentManager {
 		}
 	}
 
-	private createEntry(
-		spec: AgentSpec,
-		port: MessagePort,
-		batch: AgentSpec[],
-	): AgentEntry {
-		const channels = this.channelsFor(spec, batch);
+	private createEntry(spec: AgentSpec): AgentEntry {
 		const initialOperational = this.initialOperational(spec);
 		const forkSpec = spec.kind === "fork" ? spec : undefined;
 		return {
@@ -715,12 +682,11 @@ export class SubagentManager {
 			persona: spec.personaName,
 			personaIcon: spec.personaIcon,
 			task: spec.task,
-			channels,
 			kind: spec.kind,
 			cwd: spec.kind === "agent" ? spec.cwd : undefined,
 			forkTools: forkSpec?.tools === undefined ? undefined : [...forkSpec.tools],
 			forkSkillPaths: forkSpec?.skillPaths === undefined ? undefined : [...forkSpec.skillPaths],
-			port,
+			port: this.board.reserve(spec.id),
 			seenAssistantMessages: new WeakSet<object>(),
 			usageBaseline: { ...initialOperational.usage },
 			completionPending: false,
@@ -740,7 +706,7 @@ export class SubagentManager {
 			: undefined;
 		const sessionDir = required(this.sessionDir, "session directory");
 		const target = this.sessionTarget(spec, sessionDir);
-		const identityXml = this.identityPrompt(spec, agentConfigs, entry.channels, batch);
+		const identityXml = this.identityPrompt(spec, agentConfigs, batch);
 		const skillPaths = this.skillPathsFor(spec);
 		// The spawned persona body travels as a first-class payload (recorded on
 		// the child's session manager), never as addendum prompt. Restored
@@ -769,7 +735,6 @@ export class SubagentManager {
 			agentDef: entry.agentDef,
 			persona: entry.persona,
 			personaIcon: entry.personaIcon,
-			channels: [...entry.channels],
 			session: {
 				target,
 				// Fresh specs already carry the resolved winning model (persona pin
@@ -817,22 +782,9 @@ export class SubagentManager {
 		return [...(spec.skillPaths ?? [])];
 	}
 
-	private channelsFor(spec: AgentSpec, batch: AgentSpec[]): string[] {
-		if (spec.kind === "agent") {
-			return [...(spec.channels ?? []), "parent"];
-		}
-		const channels = this.getAgentStatuses().map((status) => status.id);
-		for (const candidate of batch) {
-			if (candidate.id !== spec.id && !channels.includes(candidate.id)) {channels.push(candidate.id);}
-		}
-		if (!channels.includes("parent")) {channels.push("parent");}
-		return channels;
-	}
-
 	private identityPrompt(
 		spec: AgentSpec,
 		agentConfigs: AgentConfig[],
-		channels: string[],
 		batch: AgentSpec[],
 	): string {
 		const candidates: { id: string; persona?: string; isDefault: boolean }[] = [
@@ -849,7 +801,7 @@ export class SubagentManager {
 		];
 		const peers = candidates
 			.values()
-			.filter((candidate) => candidate.id !== spec.id && channels.includes(candidate.id))
+			.filter((candidate) => candidate.id !== spec.id)
 			.map((candidate) => ({
 				id: candidate.id,
 				description: candidate.persona
@@ -861,7 +813,7 @@ export class SubagentManager {
 		peers.push({
 			id: "parent",
 			description:
-				"The orchestrating agent that spawned you. It can see all active agents' status and decides when to add, remove, or redirect work. Send it questions when you need human-level judgment or decisions that affect multiple agents.",
+				"The orchestrating agent that spawned you. It can see all active agents' status and decides when to add, remove, or redirect work. Mention @parent when you need human-level judgment or decisions that affect multiple agents.",
 			isDefault: false,
 		});
 		return serializeSubagentIdentity({ id: spec.id, peers });
@@ -884,8 +836,6 @@ export class SubagentManager {
 				lastTurnInput: snapshot.lastTurnInput,
 				contextWindow: parsedModel?.model ? this.opts.resolveContextWindow(parsedModel.model) : undefined,
 				hasSubgroup: this.childHasLiveSubagents(spec.resumeSessionFile),
-				pendingCorrelations: [],
-				waitingFor: [],
 			};
 		}
 		const parsedModel = spec.model ? stripThinkingSuffix(spec.model) : undefined;
@@ -896,8 +846,6 @@ export class SubagentManager {
 			thinkingLevel: spec.thinkingLevel ?? parsedModel?.thinking,
 			lastTurnInput: 0,
 			hasSubgroup: false,
-			pendingCorrelations: [],
-			waitingFor: [],
 		};
 	}
 
@@ -914,7 +862,7 @@ export class SubagentManager {
 		const submission = node.session.submit(entry.task, streamingBehavior);
 		void submission.catch((error: unknown) => {
 			// A rejected submit means the task never landed, but the session is
-			// still there: treat it as errored so a send can retry the prompt.
+			// still there: treat it as errored so a mention can retry the prompt.
 			if (!this.isActiveEntry(entry)) {return;}
 			this.settleErrored(entry, errorMessage(error) || "Child rejected its initial task");
 		});
@@ -927,7 +875,7 @@ export class SubagentManager {
 			const current = this.operationalFor(entry);
 			const lifecycle = current.state === "dead"
 				? {}
-				: { state: "running" as const, lastError: undefined };
+				: { state: event.toolName === "board_wait" ? "waiting" as const : "running" as const, lastError: undefined };
 			const next = operationalWith(current, {
 				...lifecycle,
 				lastActivity: `${event.toolName}(${summarizeArgs(isJsonObject(event.args) ? event.args : {})})`.replaceAll(/[\r\n]+/g, " "),
@@ -949,6 +897,10 @@ export class SubagentManager {
 		}
 
 		if (event.type === "tool_execution_end") {
+			if (event.toolName === "board_wait") {
+				const current = this.operationalFor(entry);
+				if (current.state === "waiting") {this.replaceOperational(entry, operationalWith(current, { state: "running" }));}
+			}
 			// Pi places nested model work on the direct tool result's `usage`.
 			// Nested execution events carry a parent id, while the enclosing result
 			// already contains their combined usage, so count only that outer result.
@@ -1078,12 +1030,7 @@ export class SubagentManager {
 	): void {
 		if (!this.isActiveEntry(entry)) {return;}
 		const label = type === "error" ? "Child resource error" : "Child resource diagnostic";
-		const body = `${label}: ${message}`;
-		this.opts.onParentMessage(
-			this.parentPort,
-			serializeAgentMessage({ from: entry.id, content: body, responseExpected: false }),
-			{ from: entry.id, message: body, responseExpected: false },
-		);
+		this.opts.onDiagnostic(entry.id, `${label}: ${message}`);
 	}
 
 	private settleAtBoundary(entry: AgentEntry, aborted = false): void {
@@ -1098,15 +1045,10 @@ export class SubagentManager {
 			state: "idle",
 			lastError: undefined,
 		}));
-		this.router.agentIdle(entry.id);
 		this.notifyCompletion(entry, stopped ? { aborted: true } : undefined);
 	}
 
-	/**
-	 * Settle an agent whose run ended in an error. The session stays live and
-	 * reachable: pending waits are completed with the error, but the routing
-	 * endpoint is left connected so a later send revives the agent.
-	 */
+	/** Errors settle a run, but the team can still mention the agent to retry. */
 	private settleErrored(entry: AgentEntry, error: string): void {
 		const current = this.operationalFor(entry);
 		if (current.state === "errored" || current.state === "dead") {return;}
@@ -1115,15 +1057,9 @@ export class SubagentManager {
 			state: "errored",
 			lastError: error,
 		}));
-		this.router.agentErrored(entry.id, error);
 		this.notifyCompletion(entry);
 	}
 
-	/**
-	 * Settle an agent whose runtime is gone. This is the one terminal state:
-	 * the endpoint is tombstoned, and only teardown + resurrect brings the id
-	 * back.
-	 */
 	private markRuntimeDead(entry: AgentEntry, error: string): void {
 		if (!this.isActiveEntry(entry)) {return;}
 		const current = this.operationalFor(entry);
@@ -1134,7 +1070,7 @@ export class SubagentManager {
 			state: "dead",
 			lastError: failure,
 		}));
-		this.router.agentUnavailable(entry.id, failure);
+		this.board.leave(entry.id);
 		this.notifyCompletion(entry);
 	}
 
@@ -1144,79 +1080,6 @@ export class SubagentManager {
 			return;
 		}
 		this.opts.onAgentComplete(this, entry.id, this.allDone(), outcome);
-	}
-
-	private markAgentWaiting(agentId: string, correlationId: string, targetId: string): void {
-		const target = {
-			localId: targetId,
-			path: targetId === "parent"
-				? [...this.opts.ownerPath]
-				: childAgentPath(this.opts.ownerPath, targetId),
-		};
-		this.correlationToTarget.set(correlationId, target);
-		if (agentId === "parent") {
-			const owner = this.opts.registry.get(this.opts.ownerPath);
-			if (!owner) {return;}
-			const current = owner.snapshot.operational;
-			if (current.state === "dead") {return;}
-			this.opts.registry.updateOperational(this.opts.ownerPath, operationalWith(current, {
-				state: "waiting",
-				pendingCorrelations: [...current.pendingCorrelations, correlationId],
-				waitingFor: [...current.waitingFor, targetId],
-				waitingForPaths: [...(current.waitingForPaths ?? []), [...target.path]],
-			}));
-			return;
-		}
-		const entry = this.findEntry(agentId);
-		if (!entry) {return;}
-		const current = this.operationalFor(entry);
-		if (current.state === "dead") {return;}
-		this.replaceOperational(entry, operationalWith(current, {
-			state: "waiting",
-			pendingCorrelations: [...current.pendingCorrelations, correlationId],
-			waitingFor: [...current.waitingFor, targetId],
-			waitingForPaths: [...(current.waitingForPaths ?? []), [...target.path]],
-		}));
-	}
-
-	private clearAgentWaiting(agentId: string, correlationId: string): void {
-		const target = this.correlationToTarget.get(correlationId);
-		this.correlationToTarget.delete(correlationId);
-		if (agentId === "parent") {
-			const owner = this.opts.registry.get(this.opts.ownerPath);
-			if (!owner) {return;}
-			const current = owner.snapshot.operational;
-			const pendingCorrelations = current.pendingCorrelations.filter((id) => id !== correlationId);
-			const waitingFor = removeCorrelationTarget(current, correlationId, target);
-			this.opts.registry.updateOperational(this.opts.ownerPath, operationalWith(current, {
-				state: pendingCorrelations.length === 0 && current.state === "waiting" ? "running" : current.state,
-				pendingCorrelations,
-				waitingFor: waitingFor.local,
-				waitingForPaths: waitingFor.paths,
-			}));
-			return;
-		}
-		const entry = this.findEntry(agentId);
-		if (!entry) {return;}
-		const current = this.operationalFor(entry);
-		const pendingCorrelations = current.pendingCorrelations.filter((id) => id !== correlationId);
-		const waitingFor = removeCorrelationTarget(current, correlationId, target);
-		this.replaceOperational(entry, operationalWith(current, {
-			state: pendingCorrelations.length === 0 && current.state === "waiting" ? "running" : current.state,
-			pendingCorrelations,
-			waitingFor: waitingFor.local,
-			waitingForPaths: waitingFor.paths,
-		}));
-	}
-
-	private deliverParentMessage(message: RoutedMessage): void {
-		const xml = serializeAgentMessage({
-			from: message.from,
-			content: message.message,
-			correlationId: message.correlationId,
-			responseExpected: message.responseExpected,
-		});
-		this.opts.onParentMessage(this.parentPort, xml, message);
 	}
 
 	private persistReplacement(entry: AgentEntry): void {
@@ -1232,7 +1095,6 @@ export class SubagentManager {
 			id: entry.id,
 			kind: entry.kind,
 			task: entry.task,
-			channels: entry.channels.filter((channel) => channel !== "parent"),
 			agent: entry.agentDef,
 			personaName: entry.persona,
 			personaIcon: entry.personaIcon,
@@ -1276,12 +1138,9 @@ export class SubagentManager {
 		return this.entries.includes(entry) || this.pendingEntries.has(entry);
 	}
 
-	/** Every child settled and no blocking send is open. */
 	allDone(): boolean {
-		const allSettled = this.opts.registry
-			.listChildren(this.opts.ownerPath)
+		return this.opts.registry.listChildren(this.opts.ownerPath)
 			.every((snapshot) => isSettledState(snapshot.operational.state));
-		return allSettled && this.router.isQuiet();
 	}
 
 	private getCompletionReport(): ActiveAgentsCompleteData {
@@ -1339,8 +1198,7 @@ export class SubagentManager {
 			else {receipts.push(...removal.receipts);}
 			const answers = removal?.answers ?? [];
 			this.entries = this.entries.filter((candidate) => candidate !== entry);
-			this.router.removeAgent(entry.id);
-			this.dropTargetCorrelations(entry.id);
+			this.board.leave(entry.id);
 			return [{ snapshot, answers }, ...registry.listDescendants(entry.path).map((descendant) => ({
 				snapshot: descendant,
 				answers: this.opts.previewDescendantAnswers?.(descendant) ?? [],
@@ -1359,12 +1217,6 @@ export class SubagentManager {
 			sessionId: snapshot?.sessionId,
 			...(pending.length > 0 ? { incarnation: snapshot?.incarnation, pending } : undefined),
 		});
-	}
-
-	private dropTargetCorrelations(agentId: string): void {
-		for (const [correlationId, targetId] of this.correlationToTarget) {
-			if (targetId.localId === agentId) {this.correlationToTarget.delete(correlationId);}
-		}
 	}
 
 	/**
@@ -1394,7 +1246,7 @@ export class SubagentManager {
 				sessionFile: agent.sessionFile,
 				resumeSessionFile: agent.sessionFile,
 				// An absent legacy tools field is intentionally preserved as undefined:
-				// it selects the default policy rather than explicit respond-only mode.
+				// it selects the default policy rather than explicit board-only mode.
 				tools: agent.tools,
 				skillPaths: resolved?.skillPaths ?? agent.skillPaths,
 				noSkills: resolved !== undefined ? true : undefined,
@@ -1417,7 +1269,6 @@ export class SubagentManager {
 			personaName: active?.name ?? agent.personaName,
 			personaIcon: active?.icon ?? agent.personaIcon,
 			task: agent.task,
-			channels: agent.channels,
 			resumeSessionFile: agent.sessionFile,
 			cwd: agent.cwd,
 			skillPaths: resolved?.skillPaths ?? [],
@@ -1482,7 +1333,6 @@ function projectStatus(snapshot: AgentNodeSnapshot): AgentStatus {
 		persona: snapshot.persona,
 		personaIcon: snapshot.personaIcon,
 		task: snapshot.task ?? "",
-		channels: [...snapshot.channels],
 		lastActivity: operational.lastActivity,
 		usage: {
 			...operational.usage,
@@ -1494,12 +1344,9 @@ function projectStatus(snapshot: AgentNodeSnapshot): AgentStatus {
 		thinkingLevel: operational.thinkingLevel,
 		lastOutput: operational.lastOutput,
 		lastError: operational.lastError,
-		pendingCorrelations: [...operational.pendingCorrelations],
 		lastTurnInput: operational.lastTurnInput,
 		contextWindow: operational.contextWindow,
 		hasSubgroup: operational.hasSubgroup,
-		waitingFor: [...operational.waitingFor],
-		waitingForPaths: operational.waitingForPaths?.map((path) => [...path]),
 	};
 }
 
@@ -1543,8 +1390,6 @@ function zeroOperational(): AgentOperationalSnapshot {
 		usage: zeroUsage(),
 		lastTurnInput: 0,
 		hasSubgroup: false,
-		pendingCorrelations: [],
-		waitingFor: [],
 	};
 }
 
@@ -1556,45 +1401,11 @@ function operationalWith(
 		...current,
 		...changes,
 		usage: changes.usage ? { ...changes.usage } : { ...current.usage },
-		pendingCorrelations: changes.pendingCorrelations
-			? [...changes.pendingCorrelations]
-			: [...current.pendingCorrelations],
-		waitingFor: changes.waitingFor ? [...changes.waitingFor] : [...current.waitingFor],
-		waitingForPaths: changes.waitingForPaths
-			? changes.waitingForPaths.map((path) => [...path])
-			: current.waitingForPaths?.map((path) => [...path]),
 	};
 }
 
 function operationalEqual(a: AgentOperationalSnapshot, b: AgentOperationalSnapshot): boolean {
 	return JSON.stringify(a) === JSON.stringify(b);
-}
-
-function channelSpec(agent: AgentSpec): AgentChannelSpec {
-	return {
-		id: agent.id,
-		channels: agent.kind === "agent" && agent.channels ? [...agent.channels] : undefined,
-	};
-}
-
-function removeCorrelationTarget(
-	current: AgentOperationalSnapshot,
-	correlationId: string,
-	target: { localId: string; path: AgentPath } | undefined,
-): RemovedCorrelationTarget {
-	const correlationIndex = current.pendingCorrelations.indexOf(correlationId);
-	const local = [...current.waitingFor];
-	const paths = (current.waitingForPaths ?? []).map((path) => [...path]);
-	if (correlationIndex >= 0) {
-		if (correlationIndex < local.length) {local.splice(correlationIndex, 1);}
-		if (correlationIndex < paths.length) {paths.splice(correlationIndex, 1);}
-	} else if (target) {
-		const localIndex = local.indexOf(target.localId);
-		if (localIndex >= 0) {local.splice(localIndex, 1);}
-		const pathIndex = paths.findIndex((path) => samePath(path, target.path));
-		if (pathIndex >= 0) {paths.splice(pathIndex, 1);}
-	}
-	return { local, paths };
 }
 
 /** Project a settled agent state onto the vocabulary the model is shown. */

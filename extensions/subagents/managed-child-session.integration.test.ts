@@ -11,7 +11,8 @@ import { childAgentPath, formatAgentPath } from './agent-path.js';
 import type { AgentPath } from './agent-path.js';
 import { createManagedChildSession } from './managed-child-session.js';
 import type { ChildSessionConfig } from './managed-child-session.js';
-import type { MessagePort } from "./message-router.js";
+import { BoardDirectory } from "./team-board.js";
+import type { BoardPort } from "./team-board.js";
 import { SubagentControlPort } from "./control-port.js";
 import { RunningToolProgress } from "./tool-progress.js";
 import { createSubagentsExtension } from "./scoped-extension.js";
@@ -40,10 +41,9 @@ function childConfig(sessionFile: string, sessionDir: string, agentPath: AgentPa
 			identity: {
 				id: "legacy-worker",
 				task: "resume the prior task",
-				channels: ["parent"],
 			},
-			uplink: { subscribe: () => () => undefined } as unknown as MessagePort,
-			services: { control: new SubagentControlPort(), toolProgress: new RunningToolProgress(), trackRestore: () => undefined, publishTurnStart: async () => undefined, publishTurnEnd: async () => undefined },
+			uplink: { subscribe: () => () => undefined } as unknown as BoardPort,
+			services: { boards: new BoardDirectory(), control: new SubagentControlPort(), toolProgress: new RunningToolProgress(), trackRestore: () => undefined, publishTurnStart: async () => undefined, publishTurnEnd: async () => undefined },
 		},
 		toolPolicy: { allowedTools: undefined, excludeTools: ["ask_user"] },
 		skillPaths: [],
@@ -220,6 +220,7 @@ async function openRoot(
 		});
 		const result = await createAgentSessionFromServices({
 			services,
+			model: services.modelRuntime.getModel("mock", "mock"),
 			sessionManager: options.sessionManager,
 			sessionStartEvent: options.sessionStartEvent,
 		});
@@ -273,7 +274,7 @@ function expectPersistedToolTurn(source: TurnSource, entries: ReturnType<typeof 
 }
 
 function spawnScript(id: string, task: string, cwd?: string): string {
-	return `mock:\ntool subagent ${JSON.stringify({ agents: [{ id, task, channels: [], cwd: cwd || undefined }] })}\nnext\ntext "done"`;
+	return `mock:\ntool subagent ${JSON.stringify({ agents: [{ id, task, cwd: cwd || undefined }] })}\nnext\ntext "done"`;
 }
 
 function samePath(source: Pick<TurnStartSource, "childPath">, expected: string[]): boolean {
@@ -543,6 +544,7 @@ describe("managed child turn delivery", () => {
 		config.target = { kind: "new", cwd: workspace.cwd, sessionDir: workspace.sessionDir };
 		config.scope.services = {
 			control: new SubagentControlPort(),
+			boards: new BoardDirectory(),
 			toolProgress: new RunningToolProgress(),
 			trackRestore: () => undefined,
 			publishTurnStart: async (source) => { starts.push(source); },

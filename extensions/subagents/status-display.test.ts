@@ -13,12 +13,9 @@ function status(overrides: Partial<AgentStatus> = {}): AgentStatus {
 		id: "scout",
 		state: "running",
 		task: "investigate the flake",
-		channels: [],
 		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 },
-		pendingCorrelations: [],
 		lastTurnInput: 0,
 		hasSubgroup: false,
-		waitingFor: [],
 		...overrides,
 	};
 }
@@ -29,10 +26,8 @@ describe("stateDetail", () => {
 		expect(stateDetail(status())).toBe("running");
 	});
 
-	it("shows what a waiting agent is waiting on, falling back when unknown", () => {
-		expect(stateDetail(status({ state: "waiting", waitingFor: ["worker", "scout"] })))
-			.toBe("waiting → worker, scout");
-		expect(stateDetail(status({ state: "waiting" }))).toBe("waiting for response");
+	it("identifies a board wait", () => {
+		expect(stateDetail(status({ state: "waiting" }))).toBe("waiting for a board mention");
 	});
 
 	it("surfaces the error text on errored agents", () => {

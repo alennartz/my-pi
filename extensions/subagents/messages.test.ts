@@ -26,7 +26,7 @@ describe("serializeAgentComplete", () => {
 		expect(xml).toContain('status="errored"');
 		expect(xml).toContain("<error>boom</error>");
 		expect(xml).toContain('session_id="abc-123"');
-		expect(xml).toContain("send it a message to retry");
+		expect(xml).toContain("mention it with board_post to retry");
 		expect(xml).not.toContain("resurrect tool");
 	});
 

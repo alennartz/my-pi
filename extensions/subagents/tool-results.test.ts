@@ -10,12 +10,9 @@ function statusOf(overrides: Partial<AgentStatus> = {}): AgentStatus {
 		id: "a",
 		state: "idle",
 		task: "do things",
-		channels: [],
 		usage: { input: 100, output: 20, cacheRead: 0, cacheWrite: 0, cost: 0.01, turns: 2 },
-		pendingCorrelations: [],
 		lastTurnInput: 120,
 		hasSubgroup: false,
-		waitingFor: [],
 		...overrides,
 	};
 }
@@ -101,22 +98,16 @@ describe("completionDataFor", () => {
 });
 
 describe("statusData", () => {
-	it("projects a status with a bounded output preview and copied arrays", () => {
+	it("projects a status with a bounded output preview and copied usage", () => {
 		const status = statusOf({
 			model: "provider/model",
 			thinkingLevel: "high",
 			lastOutput: "x".repeat(300),
-			channels: ["parent"],
-			pendingCorrelations: ["c1"],
-			waitingFor: ["b"],
 		});
 		const data = statusData(status);
 		expect(data.id).toBe("a");
 		expect(data.model).toBe("provider/model:high");
 		expect(data.lastOutputPreview).toHaveLength(203);
-		expect(data.channels).toEqual(["parent"]);
-		expect(data.pendingCorrelations).toEqual(["c1"]);
-		expect(data.waitingFor).toEqual(["b"]);
 		expect(data.usage).toEqual(status.usage);
 		expect(data.usage).not.toBe(status.usage);
 	});

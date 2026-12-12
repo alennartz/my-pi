@@ -29,7 +29,7 @@ Working directory: <cwd>
 
 Focus hints (optional): <free-form guidance from orchestrator or user>
 
-If you need clarification or encounter ambiguity, use `send(to='parent', expectResponse=true)` to ask. Do not stop or complete without finishing the phase.
+For clarification, use `board_post` on `upstream` to ask `@parent`. If blocked, use `board_wait({})` until answered. A timeout is not phase completion.
 ```
 
 ## Conventions This Skill Establishes
@@ -130,7 +130,7 @@ Before running anything, write a short *Harness Limitations* note in the artifac
 
 - What's stubbed, mocked, or synthetic (fixtures standing in for real data, dead signals standing in for live ones, single-user runs standing in for concurrency, …).
 - Which planned tests are **weakened** by those gaps — i.e. which classes of bug this harness structurally cannot surface (realistic-content layout issues, timing/race behavior, real-load failures, cross-session state, …).
-- Whether any of those weakened tests cover the topic's primary behavior. If yes, escalate via `send(to='parent', expectResponse=true)` before proceeding — don't silently accept a harness that can't see the bugs that matter.
+- Whether any of those weakened tests cover the topic's primary behavior. If yes, ask `@parent` for a decision before proceeding — don't silently accept a harness that can't see the bugs that matter.
 
 This is a sanity check on the test setup itself, not a re-test. One short paragraph or bullet list is enough.
 
@@ -143,7 +143,7 @@ For each journey in the Smoke Suite and each Topic-Specific Test:
    2. **Existing agent skills whose domain applies** (see the mandatory-reuse table below).
    3. Generalize-over-fork if a tool almost fits.
    4. Build new only for genuine gaps.
-2. **Mandatory reuse for the topic's own journey.** If the topic this run delivers a user-facing capability in a domain with a listed agent skill, you **must** attempt to drive that journey with the listed skill before declaring the journey has "no driver," "automation gap," or similar. Deferring the driver for the topic's own journey is not a judgment call available to this skill — if you believe the listed skill genuinely does not apply, `send(to='parent', expectResponse=true)` with the specific reason. Do not silently punt to *Open Issues*.
+2. **Mandatory reuse for the topic's own journey.** If the topic this run delivers a user-facing capability in a domain with a listed agent skill, you **must** attempt to drive that journey with the listed skill before declaring the journey has "no driver," "automation gap," or similar. Deferring the driver for the topic's own journey is not a judgment call available to this skill — if you believe the listed skill genuinely does not apply, give `@parent` the specific reason and wait for approval. Do not silently punt to *Open Issues*.
 
    | Domain of the app-under-test | Mandatory-reuse skill | Minimum invocation to prove it works |
    |---|---|---|
@@ -179,7 +179,7 @@ Record a one-line verdict per journey: **looks coherent** or **looks off because
 
 
 - **Fix inline** when the root cause is clear, the fix is consistent with the architecture in `docs/plans/<topic>.md`, and the fix is localized and low-complexity. Apply, commit (`fix: <short description> (manual-testing)`), re-run, mark `fixed-inline`.
-- **Escalate** when the failure suggests a fundamental architectural flaw, would require a high-complexity fix, or is ambiguous. Log in *Open Issues* with observation, suspected cause, and why you're not fixing inline. Use `send(to='parent', expectResponse=true)` only if you need an answer to continue.
+- **Escalate** when the failure suggests a fundamental architectural flaw, would require a high-complexity fix, or is ambiguous. Log in *Open Issues* with observation, suspected cause, and why you're not fixing inline. Mention `@parent` only if you need an answer to continue.
 
 Keep iterating until every item is `pass`, `fixed-inline`, or logged in *Open Issues* with a clear reason.
 

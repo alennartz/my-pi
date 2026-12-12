@@ -1,3 +1,4 @@
+import { BoardDirectory } from "./team-board.js";
 import { describe, expect, it, vi } from "vitest";
 import { SubagentManager } from './agent-set.js';
 import type { AgentStatus } from './agent-set.js';
@@ -18,8 +19,6 @@ function operational(overrides: Partial<AgentOperationalSnapshot> = {}): AgentOp
 		usage: usage(),
 		lastTurnInput: 0,
 		hasSubgroup: false,
-		pendingCorrelations: [],
-		waitingFor: [],
 		...overrides,
 	};
 }
@@ -38,7 +37,6 @@ function snapshot(
 		sessionFile: `/sessions/${localId}.jsonl`,
 		cwd: "/repo",
 		task: `task-${localId}`,
-		channels: ["parent"],
 		operational: operational(),
 		...overrides,
 	};
@@ -83,6 +81,8 @@ function createManager(registry: AgentSessionRegistry, ownerPath: AgentPath = ["
 		resolveContextWindow: () => undefined,
 		onUpdate,
 		onAgentComplete,
+		boards: new BoardDirectory(),
+		onDiagnostic: vi.fn(),
 		onParentMessage,
 	});
 	return { manager, onUpdate, onAgentComplete, onParentMessage };
@@ -92,7 +92,6 @@ describe("registry-backed manager status projection", () => {
 	it("reads immediate-child statuses from the canonical registry path", () => {
 		const worker = snapshot("worker", ["researcher", "worker"], {
 			agentDef: "scout",
-			channels: ["parent", "peer"],
 			operational: operational({
 				state: "waiting",
 				usage: usage({ input: 12, output: 4, cost: 0.03, turns: 2 }),
@@ -103,8 +102,6 @@ describe("registry-backed manager status projection", () => {
 				lastTurnInput: 12,
 				contextWindow: 200_000,
 				hasSubgroup: true,
-				pendingCorrelations: ["corr-1"],
-				waitingFor: ["peer"],
 			}),
 		});
 		const registry = makeRegistry([worker]);
@@ -117,7 +114,6 @@ describe("registry-backed manager status projection", () => {
 			state: "waiting",
 			agentDef: "scout",
 			task: "task-worker",
-			channels: ["parent", "peer"],
 			usage: worker.operational.usage,
 			model: "provider/model",
 			lastActivity: "read(path)",
@@ -126,8 +122,6 @@ describe("registry-backed manager status projection", () => {
 			lastTurnInput: 12,
 			contextWindow: 200_000,
 			hasSubgroup: true,
-			pendingCorrelations: ["corr-1"],
-			waitingFor: ["peer"],
 		})]);
 	});
 

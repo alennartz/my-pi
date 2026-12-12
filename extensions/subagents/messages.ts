@@ -6,18 +6,11 @@
 
 // LLM-facing XML types and serializers
 
-export interface AgentMessageData {
-	from: string;
-	content: string;
-	correlationId?: string;
-	responseExpected: boolean;
-}
-
 export interface AgentCompleteData {
 	id: string;
 	/**
 	 * `idle` and `errored` both describe a settled agent with a live session — a
-	 * send revives either. `dead` is terminal: the runtime is gone.
+	 * mention revives either. `dead` is terminal: the runtime is gone.
 	 */
 	status: "idle" | "errored" | "dead";
 	output?: string;
@@ -27,7 +20,7 @@ export interface AgentCompleteData {
 	replaced?: true;
 }
 
-const RETRY_HINT = "Its session is still alive: if you have cleared the cause, send it a message to retry. Use teardown + resurrect only if it cannot recover.";
+const RETRY_HINT = "Its session is still alive: if you have cleared the cause, mention it with board_post to retry. Use teardown + resurrect only if it cannot recover.";
 const RESURRECT_HINT_SINGLE = "Pass session_id to the resurrect tool to bring this agent back online with its prior conversation.";
 const RESURRECT_HINT_GROUP = "Pass any session_id above to the resurrect tool to bring an agent back online with its prior conversation.";
 const REPLACED_HINT = "This result may not be the one you are waiting for: the agent started a new run while the user held its earlier result, so that earlier result never arrived. Ask the agent to repeat what it meant to send you if you need it.";
@@ -52,15 +45,6 @@ export interface PeerData {
 export interface SubagentIdentityData {
 	id: string;
 	peers: PeerData[];
-}
-
-export function serializeAgentMessage(data: AgentMessageData): string {
-	const attrs: string[] = [`from="${data.from}"`];
-	if (data.correlationId) {
-		attrs.push(`correlation_id="${data.correlationId}"`);
-	}
-	attrs.push(`response_expected="${data.responseExpected ? "true" : "false"}"`);
-	return `<agent_message ${attrs.join(" ")}>\n${data.content}\n</agent_message>`;
 }
 
 export function serializeAgentComplete(agent: AgentCompleteData): string {
@@ -143,7 +127,7 @@ export function serializeAwaitStatus(status: AwaitStatusData): string {
 				...(status.replaced ? { replaced: true } : undefined),
 			});
 		case "stopped":
-			return `<agent_stopped id="${status.id}"${sessionAttr}>\n${replaced}<hint>The user stopped this agent before it finished. It produced no result. Its session is idle; send it a message to continue.</hint>\n</agent_stopped>`;
+			return `<agent_stopped id="${status.id}"${sessionAttr}>\n${replaced}<hint>The user stopped this agent before it finished. It produced no result. Its session is idle; mention it with board_post to continue.</hint>\n</agent_stopped>`;
 		case "removed": {
 			const held = status.output !== undefined ? `<held_result>\n${status.output}\n</held_result>\n` : "";
 			return `<agent_removed id="${status.id}"${sessionAttr}>\n${held}<hint>This agent was removed while you waited. Its saved session stays available through the resurrect tool.</hint>\n</agent_removed>`;
@@ -214,20 +198,10 @@ export function serializeSubagentIdentity(data: SubagentIdentityData): string {
 		"  </peers>",
 		"",
 		"  <protocol>",
-		"    When you receive a message from another agent, it appears as:",
-		'    <agent_message from="sender" correlation_id="abc-123" response_expected="true">',
-		"    message content",
-		"    </agent_message>",
-		"",
-		'    If response_expected="true", you MUST call the respond tool with that correlation_id.',
-		'    If response_expected="false", the message is informational — no response needed.',
-		"",
-		"    Completion: your final output (last message before going idle) is automatically",
-		"    delivered to parent via <agent_idle>. Do not use send as a completion or",
-		"    reporting channel, and never send a completed-task summary to parent just to",
-		"    report results. Put the complete result in your final output and stop; do not",
-		"    duplicate it in a send message. Use send only for mid-task clarification or",
-		"    coordination. Peer-to-peer communication still goes through send as needed.",
+		"    You share the upstream board with @parent and your siblings. Use board_read for the current roster and public briefs.",
+		"    If you delegate, your downstream board is separate. Choose the board explicitly; @all never crosses teams.",
+		"    Reply to a <board_post> on its board with board_post and mention the author if they are an agent. Escalate deliberately.",
+		"    When blocked on a reply, use board_wait. Your final text goes to your parent automatically; don't post it too.",
 		"  </protocol>",
 		"</subagent_identity>",
 	);

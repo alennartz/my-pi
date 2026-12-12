@@ -19,7 +19,7 @@ Use `web_search` to discover sources and `web_fetch` to inspect them. Use the `a
 3. Write a compact research brief with the main question, subquestions, source standard, and stopping conditions.
 4. Split the brief into independent subquestions. Start with no more than three workers.
 5. Spawn plain default subagents. Do not set `persona: web-researcher`. Give each worker one bounded subquestion and a clear evidence contract.
-6. Wait for the whole batch with `await_agents` before judging coverage.
+6. Collect the whole batch before judging coverage. Handle board mentions and resume `await_agents` for outstanding results.
 7. Compare claims, source quality, conflicts, and unanswered questions. Launch follow-up workers only for gaps that can change the answer. Keep follow-up workers as sibling tasks.
 8. Synthesize a report with citations, uncertainty, and open questions.
 

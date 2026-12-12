@@ -36,7 +36,7 @@ This skill always runs in a clean context with no conversational history from pr
 
 ### 1. Spawn Background Agents
 
-Before starting DR extraction, spawn two subagents as a fan-out on the `cheap` model tier (both tasks are mechanical: diff-scoped summarization and doc sweeping) — no inter-agent channels needed:
+Before starting DR extraction, spawn two subagents as a fan-out on the `cheap` model tier (both tasks are mechanical: diff-scoped summarization and doc sweeping):
 
 - **Codemap refresh agent** — give it the current codemap, the plan's `pre-implementation-commit` hash, the architecture's impacted modules list, and (if present) the *Tools*, *Plan Updates*, and *Feature Map Updates* sections of the manual-testing artifact so it can add or update the `tools/manual-test/` module. Note: `tools/manual-test/` and its contents (including `PLAN.md`, `featuremap.md`, and `README.md`) are **permanent** — they are the manual-testing module, not working artifacts. It runs the scoped codemap update: `git diff --name-only <hash>..HEAD` to find changed files, examines the changes, updates affected codemap sections, preserves everything else. Follows the codemap skill's scoped update operation.
 
@@ -56,7 +56,7 @@ Scan the working artifacts (brainstorm, plan, review, test review, manual-test, 
 
 ### 3. Wait for Background Agents
 
-When DR extraction is complete, wait for the background agents' `<agent_idle>` notifications if they haven't finished yet. Review their output for sanity — the codemap should reflect the implementation changes, and docs should be accurate. If a background agent failed or produced incorrect output, redo that work yourself before proceeding.
+When DR extraction is complete, use `await_agents` for any outstanding results. Review their output for sanity — the codemap should reflect the implementation changes, and docs should be accurate. If a background agent failed or produced incorrect output, redo that work yourself before proceeding.
 
 ### 4. Delete Working Artifacts
 

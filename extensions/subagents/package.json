@@ -1,7 +1,7 @@
 {
   "name": "subagents",
   "version": "1.0.0",
-  "description": "Group-based subagent orchestration with channel-based inter-agent communication",
+  "description": "Subagent orchestration with team-scoped message boards",
   "pi": {
     "extensions": [
       "./index.ts"

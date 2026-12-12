@@ -486,6 +486,39 @@ This package contributes `agents/scout.md`, `agents/comment-sicko.md`,
 `agents/documentation-sicko.md`. The four sicko personas are explicitly
 requested auditors, not general-purpose reviewers.
 
+## Team boards
+
+Each parent and its direct children share one persistent, ordered board.
+An agent's `upstream` board belongs to its parent; its `downstream` board
+belongs to the agent itself. Specify `board` on reads and posts if both are
+available. Otherwise it defaults to the only board. Posts never cross teams.
+
+- `subagent`, `fork`, and `resurrect` publish each assignment to the local
+  board. Task text is visible to the team but does not trigger mentions.
+- `board_post({board: "downstream", message: "@api Is the schema ready?"})`
+  returns the board and the new post, including its sequence, author, message,
+  and mentions. Messages take 1–8,000 characters of nonblank text.
+- `board_read({board: "upstream", limit: 10})` returns the board, members,
+  latest sequence, and newest page of posts in ascending sequence order.
+  `limit` defaults to 30 (1–100). When `truncated`, pass `nextBefore` as
+  `before` to read the preceding page.
+
+Everyone on the board can read every post. Only mentions wake agents:
+`@name` targets a child by ID, `@parent` the board owner, and `@all` the team,
+excluding the author. Put a mention at the start or after whitespace. Unknown
+mentions reject the whole post; use `\@` for a literal handle. Pimote users
+post as `user`, not as a mentionable agent.
+
+Posting does not wait for an answer. The model-only `board_wait({})` waits
+for a mention on either board or a child notice. It times out after five
+minutes; a timeout does not mean the work is done. Mentions arrive as queued
+`<board_post>` notices and interrupt `await_agents`. Final text still goes to the immediate
+parent through an idle notice or `await_agents`, not to the board.
+
+Child and workspace persona tool allowlists exclude `ask_user` and include
+`board_read`, `board_post`, and `board_wait` automatically. Legacy `send` and
+`respond` entries are ignored.
+
 ## Web tools
 
 `web_search` requires `BRAVE_API_KEY`:
@@ -540,7 +573,7 @@ These extensions are configured through their commands or tool calls rather
 than files:
 
 - `subagents`: use `subagent`, `fork`, `await_agents`, `interrupt`, `resurrect`,
-  and related tools. Agent definitions and model tiers are documented above.
+  and related tools. See [Team boards](#team-boards) for coordination.
   Child sessions bind extensions in print mode without a UI context, so
   `ctx.hasUI` is false and Pi supplies no-op UI methods. Children load Pi's
   `builtin:codemode`, `builtin:tool-search`, and `builtin:mcp` extensions.
@@ -552,7 +585,7 @@ than files:
   Opening, closing, or reconnecting a view does not affect `await_agents`.
   Use the child's Hold control to keep its result from the parent. The hold
   survives a restart. Release it to deliver the result. A hold cannot withdraw a
-  result already offered to Pi. Messages from the child still reach the parent.
+  result already offered to Pi. Holds do not block board posts or mentions.
 
   Pending results also survive a restart. Delivery commits when a notice or
   successful `await_agents` result reaches the parent's transcript branch.

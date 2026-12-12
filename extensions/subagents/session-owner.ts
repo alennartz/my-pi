@@ -29,23 +29,25 @@ import { addCostBreakdown, costBreakdownFromUsage, AgentSessionRegistry } from '
 import type { AgentNodeSnapshot, AgentOperationalSnapshot } from './agent-session-registry.js';
 import { childAgentPath, qualifiedAgentId } from './agent-path.js';
 import type { AgentPath } from './agent-path.js';
-import { toolCallUpdateView, toolExecutionStartView } from './pi-events.js';
+import { toolExecutionStartView } from './pi-events.js';
 import { asRecord, booleanField, stringField } from './narrow.js';
 import type { Component } from '@earendil-works/pi-tui';
 import { getPersistencePaths } from "./persistence.js";
-import { serializeAgentComplete, serializeAgentMessage, serializeAgentRemoved, serializeAgentResurrected } from './messages.js';
+import { serializeAgentComplete, serializeAgentRemoved, serializeAgentResurrected } from './messages.js';
 import { hasLiveBackgroundWork } from "./activity.js";
 import { modelDisplayName } from "./status-display.js";
 import { activityPreview } from "./format.js";
 import { formatOverrideNote } from "./tool-result.js";
 import { truncateForModel } from "../../lib/truncate.ts";
 import { required } from "../../lib/required.ts";
-import { formatUsageLine, statusData, AwaitResultSchema, InterruptResultSchema, ModelsResultSchema, ResurrectResultSchema, SendResultSchema, SpawnResultSchema, StatusResultSchema, TeardownResultSchema } from './tool-results.js';
-import type { AwaitResultData, InterruptResultData, ModelsResultData, ResurrectResultData, SendResultData, SpawnResultData, StatusResultData, TeardownResultData } from './tool-results.js';
+import { formatUsageLine, statusData, AwaitResultSchema, InterruptResultSchema, ModelsResultSchema, ResurrectResultSchema, SpawnResultSchema, StatusResultSchema, TeardownResultSchema } from './tool-results.js';
+import type { AwaitResultData, InterruptResultData, ModelsResultData, ResurrectResultData, SpawnResultData, StatusResultData, TeardownResultData } from './tool-results.js';
 import { loadWorkspacePersona } from "../persona-workspaces/declaration.ts";
 import { TIERS_UNCONFIGURED_MESSAGE, loadTierConfig, resolveDeclaredModelRef, renderTierTable, stripThinkingSuffix } from './model-tiers.js';
 import type { TierConfig } from './model-tiers.js';
-import type { MessagePort, RoutedMessage, RoutedResponse } from "./message-router.js";
+import { BoardDirectory } from "./team-board.js";
+import type { BoardPort } from "./team-board.js";
+import { registerBoardTools } from "./board-tools.js";
 import { SubagentControlPort } from "./control-port.js";
 import type { SubagentManagerControl } from "./control-port.js";
 import { createSubagentProvider } from './provider.js';
@@ -70,9 +72,8 @@ export type SubagentScope =
 			identity: {
 				id: string;
 				task: string;
-				channels: string[];
 			};
-			uplink: MessagePort;
+			uplink: BoardPort;
 			/** Root-scoped services shared by every nested manager. */
 			services: SubagentTreeServices;
 		};
@@ -156,8 +157,6 @@ function emptyOperational(state: AgentOperationalSnapshot["state"] = "idle"): Ag
 		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 },
 		lastTurnInput: 0,
 		hasSubgroup: false,
-		pendingCorrelations: [],
-		waitingFor: [],
 	};
 }
 
@@ -388,73 +387,6 @@ class DashboardHost {
 	}
 }
 
-/** Reply ports for incoming blocking messages, and the child-session uplink subscription. */
-class IncomingMessages {
-	private readonly origins = new Map<string, { port: MessagePort; from: AgentPath }>();
-	private uplinkUnsubscribe: (() => void) | null = null;
-	private closed = false;
-
-	constructor(
-		private readonly turns: TurnCoordinator,
-		private readonly pathOf: (id: string, source: "local" | "uplink") => AgentPath,
-	) {}
-
-	subscribeUplink(port: MessagePort): void {
-		if (this.closed || this.uplinkUnsubscribe) {return;}
-		this.uplinkUnsubscribe = port.subscribe((message) => this.receive(port, message, "uplink"));
-	}
-
-	receive(port: MessagePort, message: RoutedMessage, source: "local" | "uplink"): void {
-		if (this.closed) {return;}
-		const from = this.pathOf(message.from, source);
-		if (message.responseExpected && message.correlationId) {
-			const existing = this.origins.get(message.correlationId);
-			if (existing && existing.port !== port) {
-				const error = `Correlation ID "${message.correlationId}" is already pending on another route`;
-				void port.reject?.(message.correlationId, error).catch((error_: unknown) => console.error("[subagents] Rejecting a duplicate correlation failed:", error_));
-				return;
-			}
-			this.origins.set(message.correlationId, { port, from });
-		}
-		this.turns.queueMessage(
-			serializeAgentMessage({ from: message.from, content: message.message, correlationId: message.correlationId, responseExpected: message.responseExpected }),
-			{
-				kind: "message_received",
-				state: "complete",
-				data: { operation: "message_received", parameters: { from, message: message.message, expectResponse: message.responseExpected }, result: {} },
-			},
-		);
-	}
-
-	/** Forward the responder's reply text so far to the blocked sender. */
-	responseProgress(correlationId: string, attempt: string, text: string): void {
-		const origin = this.origins.get(correlationId);
-		if (!origin) {return;}
-		try {
-			origin.port.responseProgress(correlationId, { attempt, text });
-		} catch (error) {
-			console.error("[subagents] Response progress failed:", error);
-		}
-	}
-
-	/** Answer one request. Returns the requester's path. */
-	async respond(correlationId: string, message: string): Promise<AgentPath> {
-		const origin = this.origins.get(correlationId);
-		if (!origin) {throw new Error(`No recorded response origin for correlation ID "${correlationId}".`);}
-		await origin.port.respond(correlationId, message);
-		this.origins.delete(correlationId);
-		return origin.from;
-	}
-
-	shutdown(): void {
-		if (this.closed) {return;}
-		this.closed = true;
-		this.uplinkUnsubscribe?.();
-		this.uplinkUnsubscribe = null;
-		this.origins.clear();
-	}
-}
-
 const fmtCost = (value: number | null): string => value === null ? "-" : value.toFixed(2);
 
 const toData = (statuses: AgentStatus[]): StatusResultData => ({ agents: statuses.map(statusData) });
@@ -471,7 +403,6 @@ function affectedAgent(snapshot: AgentNodeSnapshot, held?: Settlement) {
 		state: snapshot.operational.state,
 		usage: snapshot.operational.usage,
 		...(snapshot.task !== undefined ? { task: snapshot.task } : undefined),
-		channels: [...snapshot.channels],
 		...(snapshot.operational.model !== undefined ? { model: snapshot.operational.model } : undefined),
 		...(held?.output !== undefined ? { output: held.output } : undefined),
 		...(held?.error !== undefined ? { error: held.error } : undefined),
@@ -492,7 +423,7 @@ function heldReport(id: string, held: readonly Settlement[]): string {
 class SubagentSessionOwner {
 	private phase: SessionPhase = { kind: "before-start" };
 	private readonly turns: TurnCoordinator;
-	private readonly incoming: IncomingMessages;
+	private unsubscribeBoard?: () => void;
 	private readonly startReady: Promise<void>;
 	private resolveStartReady!: () => void;
 	private rejectStartReady!: (error: unknown) => void;
@@ -506,7 +437,6 @@ class SubagentSessionOwner {
 			idle: () => this.nativeContext?.isIdle() ?? true,
 			entries: () => this.nativeSessionManager?.getBranch() ?? [],
 		});
-		this.incoming = new IncomingMessages(this.turns, (id, source) => this.pathForEndpoint(id, source));
 		this.startReady = new Promise<void>((resolve, reject) => {
 			this.resolveStartReady = resolve;
 			this.rejectStartReady = reject;
@@ -605,7 +535,9 @@ class SubagentSessionOwner {
 		this.phase = { kind: "starting" };
 		this.nativeSessionManager = ctx.sessionManager;
 		this.nativeContext = ctx;
-		if (this.scope.kind === "child") {this.incoming.subscribeUplink(this.scope.uplink);}
+		if (this.scope.kind === "child") {
+			this.unsubscribeBoard = this.scope.uplink.subscribe((post) => this.turns.queuePost("upstream", post));
+		}
 		let provider: OwnedSubagentProvider | undefined;
 		let unregisterProvider: (() => void) | undefined;
 		try {
@@ -622,6 +554,7 @@ class SubagentSessionOwner {
 				? this.scope.services
 				: {
 					control: new SubagentControlPort(),
+					boards: new BoardDirectory(),
 					toolProgress: new RunningToolProgress(),
 					trackRestore: (restore) => rootProvider.current?.trackRestore(restore),
 					publishTurnStart: (source) => rootProvider.current?.publishTurnStart(source) ?? Promise.resolve(),
@@ -646,7 +579,9 @@ class SubagentSessionOwner {
 				onRemovalRestored: (ref, pending) => turns.removalRestored(ref, pending),
 				onAgentRestored: (ref, hold) => turns.childRestored(ref, hold),
 				onSetHold: (ref, held) => turns.setHold(ref, held),
-				onParentMessage: (port, _content, message) => this.incoming.receive(port, message, "local"),
+				boards: services.boards,
+				onParentMessage: (post) => turns.queuePost("downstream", post),
+				onDiagnostic: (id, message) => turns.queueDiagnostic(id, message),
 			});
 			turns.bind(manager, registry);
 			const managerControl = manager.createControl({
@@ -659,6 +594,7 @@ class SubagentSessionOwner {
 				provider = createSubagentProvider({
 					registry,
 					control: services.control,
+					boards: services.boards,
 					presenters: createSubagentPresenters({ runningToolProgress: (input) => services.toolProgress.get(input) }),
 				});
 				rootProvider.current = provider;
@@ -699,7 +635,7 @@ class SubagentSessionOwner {
 				this.phase = { kind: "shutting-down" };
 				unregisterProvider?.();
 				provider?.shutdown();
-				this.incoming.shutdown();
+				this.unsubscribeBoard?.();
 				this.rejectStart(error);
 			}
 			throw error;
@@ -713,7 +649,7 @@ class SubagentSessionOwner {
 		this.phase = { kind: "shutting-down" };
 		this.rejectStart(new Error("Subagents session is shutting down."));
 		this.turns.clear();
-		this.incoming.shutdown();
+		this.unsubscribeBoard?.();
 		if (previous.kind !== "active") {return;}
 		const { manager, registry, services, managerControl, dashboard, provider, unregisterProvider } = previous.session;
 		services.control.unregister(this.scopePath(), managerControl);
@@ -751,12 +687,6 @@ class SubagentSessionOwner {
 		return "";
 	}
 
-	/** Root-relative path of a routing endpoint seen from this scope. */
-	private pathForEndpoint(id: string, source: "local" | "uplink"): AgentPath {
-		const owner = source === "uplink" ? this.scopePath().slice(0, -1) : this.scopePath();
-		return id === "parent" ? owner : [...owner, id];
-	}
-
 	private createRootRegistry(ctx: ExtensionContext, services: SubagentTreeServices): AgentSessionRegistry {
 		const sessionFile = ctx.sessionManager.getSessionFile();
 		const scopedStore = getOrCreateSessionTreeStore(ctx.sessionManager);
@@ -770,7 +700,6 @@ class SubagentSessionOwner {
 				sessionId: stableRootSessionId(ctx, sessionFile),
 				...(sessionFile ? { sessionFile } : undefined),
 				cwd: (ctx.sessionManager as { getCwd?: () => string }).getCwd?.() ?? ctx.cwd,
-				channels: [],
 				operational: emptyOperational("idle"),
 			},
 			dependencies: { agentDir: getAgentDir() },
@@ -790,8 +719,6 @@ class SubagentSessionOwner {
 			...base,
 			...patch,
 			usage: patch.usage ?? base.usage,
-			pendingCorrelations: patch.pendingCorrelations ?? base.pendingCorrelations,
-			waitingFor: patch.waitingFor ?? base.waitingFor,
 		});
 	}
 
@@ -827,7 +754,6 @@ class SubagentSessionOwner {
 			this.turns.runSettled(event.aborted);
 			this.updateRootOperational({ state: this.rootRunError ? "errored" : "idle" });
 		});
-		pi.on("message_update", (event) => this.handleMessageUpdate(event));
 		pi.on("message_end", async (event, ctx) => this.handleMessageEnd(event.message, ctx));
 		pi.on("session_info_changed", async (event) => {
 			(await this.waitForActiveSession()).dashboard.setSessionName(event.name);
@@ -842,29 +768,10 @@ class SubagentSessionOwner {
 		return this.turns.boundary() ? { continue: true } : undefined;
 	}
 
-	/** Stream a responder's reply text, read from pi-ai's parsed partial arguments. */
-	private handleMessageUpdate(event: Parameters<typeof toolCallUpdateView>[0]): void {
-		const update = toolCallUpdateView(event);
-		if (update?.toolName !== "respond" || !update.toolCallId) {return;}
-		const args = asRecord(update.args);
-		const correlationId = stringField(args, "correlationId");
-		const message = stringField(args, "message");
-		if (correlationId && message !== undefined) {this.incoming.responseProgress(correlationId, update.toolCallId, message);}
-	}
-
 	private async handleMessageEnd(message: unknown, ctx: ExtensionContext): Promise<void> {
 		const record = asRecord(message);
 		if (record?.role !== "assistant") {return;}
 		const content = Array.isArray(record.content) ? record.content : [];
-		if (record.stopReason === "aborted" || record.stopReason === "error") {
-			// A responder attempt that never ran leaves no reply. Clear its streamed text.
-			for (const part of content) {
-				const call = asRecord(part);
-				const correlationId = stringField(asRecord(call?.arguments), "correlationId");
-				const id = stringField(call, "id");
-				if (call?.type === "toolCall" && call.name === "respond" && correlationId && id) {this.incoming.responseProgress(correlationId, id, "");}
-			}
-		}
 		if (this.scope.kind !== "root") {return;}
 		const { registry } = await this.waitForActiveSession();
 		const usage = asRecord(record.usage);
@@ -1078,30 +985,14 @@ class SubagentSessionOwner {
 			execute: async (toolCallId, params, signal, onUpdate, ctx) => this.runCardTool(toolCallId, signal, onUpdate, (progress) => this.forkAgent(params, ctx, progress)),
 		});
 
-		registerLooseTool(this.pi, {
-			name: "send",
-			label: "Send Message",
-			exposure: "direct",
-			outputSchema: SendResultSchema,
-			description: "Deliver a message to a named agent or to parent. When expectResponse is true, the call blocks until the target replies.",
-			promptSnippet: "Send a mid-task message to another active agent; fire-and-forget by default, use expectResponse=true to block for a response.",
-			promptGuidelines: [
-				"As a subagent, do not use send to report a final result. Your final text reaches the parent automatically.",
-				"For scatter-gather: call send(expectResponse=true) to multiple agents in the same turn. Each returns when its target responds.",
-			],
-			parameters: SendParamsSchema,
-			execute: async (toolCallId, params, signal, onUpdate) => this.runCardTool(toolCallId, signal, onUpdate, (progress) => this.sendMessage(params, signal, progress)),
-		});
-
-		this.pi.registerTool({
-			name: "respond",
-			label: "Respond",
-			exposure: "direct",
-			description: "Reply to one agent_message by correlationId. Required when response_expected is true.",
-			promptSnippet: "Answer an agent_message that needs a reply.",
-			parameters: RespondParamsSchema,
-			execute: async (_toolCallId, params, signal) => this.runWhenReady(signal, () => this.respondToMessage(params)),
-		});
+		registerBoardTools(this.pi, async (signal) => {
+			const { manager } = await this.waitForActiveSession(signal);
+			signal?.throwIfAborted();
+			return {
+				upstream: this.scope.kind === "child" ? this.scope.uplink : undefined,
+				downstream: manager.board.available ? manager.board.parent : undefined,
+			};
+		}, (signal) => this.turns.waitForBoard(signal));
 
 		registerLooseTool(this.pi, {
 			name: "check_status",
@@ -1121,7 +1012,7 @@ class SubagentSessionOwner {
 			exposure: "direct",
 			outputSchema: TeardownResultSchema,
 			description: "Remove an agent or tear down all agents. Returns a completion report.",
-			promptSnippet: "Remove agents no longer needed; idle or errored agents stay usable, so send new messages to restart or continue work.",
+			promptSnippet: "Remove finished agents when no further collaboration is needed.",
 			promptGuidelines: ["After a subagent finishes its task, use teardown to remove it."],
 			parameters: TeardownParamsSchema,
 			execute: async (_toolCallId, params, signal, _onUpdate, ctx) => this.runWhenReady(signal, () => this.teardownAgents(params, ctx)),
@@ -1132,11 +1023,8 @@ class SubagentSessionOwner {
 			label: "Resurrect",
 			exposure: "direct",
 			outputSchema: ResurrectResultSchema,
-			description: "Revive a torn-down subagent from its session file. Persona and tools are inherited and fixed. Model precedence matches spawning: a persona model pin wins, then an explicit model, then the model the session last ran on. Re-declare id, channels, and task.",
+			description: "Revive a torn-down subagent from its session file. Persona and tools are inherited and fixed. Model precedence matches spawning: a persona model pin wins, then an explicit model, then the model the session last ran on. Re-declare id and task.",
 			promptSnippet: "Revive a torn-down agent from its session_id.",
-			promptGuidelines: [
-				"To resurrect a mesh of agents that talked to each other, resurrect them in a single call: each agent may declare channels to its siblings, since they come online together.",
-			],
 			parameters: ResurrectParamsSchema,
 			executionMode: "sequential",
 			execute: async (_toolCallId, params, signal, _onUpdate, ctx) => this.runWhenReady(signal, () => this.resurrectAgents(params, ctx, "model")),
@@ -1147,11 +1035,8 @@ class SubagentSessionOwner {
 			label: "Await Agents",
 			exposure: "direct",
 			outputSchema: AwaitResultSchema,
-			description: "Returns the final output of a completed agent, or the first message sent to you. Use agents to narrow the wait.",
-			promptSnippet: "Wait for named agents to finish or send a message. Omit agents to wait on all.",
-			promptGuidelines: [
-				"Any agent message that arrives during await_agents interrupts the wait. If that message expects a response, you must call `respond` before waiting again.",
-			],
+			description: "Wait for child results, optionally limited to named agents. A mention on either board interrupts the wait and follows the result.",
+			promptSnippet: "Wait for delegated results rather than polling status.",
 			parameters: AwaitParamsSchema,
 			execute: async (toolCallId, params, signal, onUpdate) => this.runCardTool(toolCallId, signal, onUpdate, (progress) => this.awaitAgents(params, signal, progress)),
 		});
@@ -1162,7 +1047,7 @@ class SubagentSessionOwner {
 			exposure: "direct",
 			outputSchema: InterruptResultSchema,
 			description: "Halt a subagent immediately without tearing it down. Interrupts any in-flight tool call. Returns interrupted, pending, and failed agent lists. pending means the abort was delivered but has not settled.",
-			promptSnippet: "Halt an agent immediately without tearing it down; prefer send unless the agent must stop now.",
+			promptSnippet: "Halt an agent immediately without tearing it down.",
 			parameters: InterruptParamsSchema,
 			execute: async (_toolCallId, params, signal) => this.runWhenReady(signal, () => this.interruptAgents(params, signal)),
 		});
@@ -1218,7 +1103,6 @@ class SubagentSessionOwner {
 				...(personaNameOf(agent) !== undefined ? { persona: personaNameOf(agent) } : undefined),
 				...(agent.model !== undefined ? { model: agent.model } : undefined),
 				...(agent.cwd !== undefined ? { cwd: agent.cwd } : undefined),
-				...(agent.channels !== undefined ? { channels: [...agent.channels] } : undefined),
 			})),
 			fork: false,
 		};
@@ -1288,7 +1172,6 @@ class SubagentSessionOwner {
 			return Object.freeze({
 				kind: "agent" as const,
 				...item,
-				channels: agent.channels ? Object.freeze([...agent.channels]) : undefined,
 				agent: personaNameOf(agent),
 				personaName: active?.name,
 				personaIcon: active?.icon,
@@ -1379,111 +1262,6 @@ class SubagentSessionOwner {
 		return cardResult(ack, this.delegationCard("complete", parameters, this.delegatedChildren(manager, children)), data);
 	}
 
-	private async sendMessage(params: SendToolParams, signal: AbortSignal | undefined, progress: CardProgress): Promise<ToolReply> {
-		const session = this.requireActiveSession();
-		if (signal?.aborted) {throw new Error("Cancelled");}
-		const isLocalAgent = session.manager.getAgentStatus(params.to) !== undefined;
-		const port = isLocalAgent
-			? session.manager.getParentPort()
-			: this.scope.kind === "child" ? this.scope.uplink : null;
-		if (!port) {
-			throw new Error(session.manager.hasAgents()
-				? `No route to agent "${params.to}".`
-				: "No agents running. Spawn agents first with the subagent or fork tool.");
-		}
-		const source = isLocalAgent ? "local" : "uplink";
-		const target = this.pathForEndpoint(params.to, source);
-		const parameters = { to: params.to, target, message: params.message, expectResponse: params.expectResponse === true };
-		const card = (state: SubagentCard["state"], result: Extract<SubagentCard["data"], { operation: "send" }>["result"]): SubagentCard =>
-			({ kind: "send", state, data: { operation: "send", parameters, result } });
-		progress(card("active", { phase: "sending" }));
-		let waiting = false;
-		const receipt = await port.send({
-			to: params.to,
-			message: params.message,
-			expectResponse: params.expectResponse ?? false,
-			onProgress: ({ text }) => {
-				if (!waiting) {return;}
-				progress(card("active", text.length > 0 ? { phase: "responding", response: text } : { phase: "waiting" }));
-			},
-		});
-		if (!params.expectResponse) {
-			const data: SendResultData = { response: null, deferred: false };
-			return cardResult(`Message sent to ${params.to}.`, card("complete", { phase: "complete" }), data);
-		}
-		const correlationId = receipt.correlationId;
-		const responsePromise = receipt.response;
-		if (!correlationId || !responsePromise) {throw new Error("Message route did not provide a blocking response handle");}
-		waiting = true;
-		progress(card("active", { phase: "waiting" }));
-		const deliverLate = (response: RoutedResponse): void => {
-			if (this.phase.kind !== "active") {return;}
-			const content = response.type === "response" ? response.message : `(no response — ${response.error})`;
-			this.turns.queueMessage(
-				serializeAgentMessage({ from: params.to, content, correlationId, responseExpected: false }),
-				response.type === "response"
-					? { kind: "message_received", state: "complete", data: { operation: "message_received", parameters: { from: target, message: response.message, expectResponse: false }, result: {} } }
-					: card("error", { phase: "complete", error: response.error }),
-			);
-		};
-		type Outcome = { kind: "response"; response: RoutedResponse } | { kind: "deferred" };
-		const outcome = await new Promise<Outcome>((resolve, reject) => {
-			let settled = false;
-			const onAbort = () => {
-				if (settled) {return;}
-				settled = true;
-				waiting = false;
-				port.detach(correlationId);
-				resolve({ kind: "deferred" });
-			};
-			if (signal?.aborted) {onAbort();}
-			else {signal?.addEventListener("abort", onAbort, { once: true });}
-			responsePromise.then(
-				(response) => {
-					signal?.removeEventListener("abort", onAbort);
-					if (settled) {
-						deliverLate(response);
-						return;
-					}
-					settled = true;
-					resolve({ kind: "response", response });
-				},
-				(error: unknown) => {
-					signal?.removeEventListener("abort", onAbort);
-					const failure: RoutedResponse = { type: "error", error: error instanceof Error ? error.message : String(error) };
-					if (settled) {
-						deliverLate(failure);
-						return;
-					}
-					settled = true;
-					reject(error);
-				},
-			);
-		});
-		waiting = false;
-		if (outcome.kind === "deferred") {
-			const data: SendResultData = { response: null, deferred: true, correlationId };
-			return cardResult(
-				`Your blocking wait on "${params.to}" was interrupted, not cancelled. "${params.to}" is still working; ` +
-				`its reply will arrive later as an <agent_message> notification (correlation_id="${correlationId}"). ` +
-				"Handle whatever the user needs now — you'll be prompted again when the response lands.",
-				card("aborted", { phase: "complete" }),
-				data,
-			);
-		}
-		if (outcome.response.type === "error") {throw new Error(outcome.response.error);}
-		const bounded = await truncateForModel(outcome.response.message);
-		const data: SendResultData = { response: outcome.response.message, deferred: false, correlationId };
-		return cardResult(bounded.text, card("complete", { phase: "complete", response: outcome.response.message }), data);
-	}
-
-	private async respondToMessage(params: RespondToolParams): Promise<ToolReply> {
-		this.requireActiveSession();
-		const to = await this.incoming.respond(params.correlationId, params.message);
-		const card: SubagentCard = { kind: "respond", state: "complete", data: { operation: "respond", parameters: { to, message: params.message }, result: {} } };
-		return { content: [{ type: "text", text: "Response sent." }], details: toolCardDetails(card) };
-	}
-
 	private checkStatus(params: CheckStatusToolParams): AgentToolResult<StatusResultData> & { structuredContent: StatusResultData } {
 		const { manager } = this.requireActiveSession();
 		if (!manager.hasAgents()) {throw new Error("No agents running.");}
@@ -1530,7 +1308,6 @@ class SubagentSessionOwner {
 				id: request.localId,
 				sessionId: request.sessionId,
 				task: request.task,
-				channels: [...request.channels],
 				...(request.model !== undefined ? { model: request.model } : undefined),
 			}],
 		};
@@ -1618,7 +1395,6 @@ class SubagentSessionOwner {
 				personaName: active?.name ?? record?.personaName,
 				personaIcon: active?.icon ?? record?.personaIcon,
 				task: agent.task,
-				channels: agent.channels,
 				resumeSessionFile: resolved,
 				model: resolvedModel.model,
 				cwd: record?.cwd,
@@ -1653,7 +1429,7 @@ class SubagentSessionOwner {
 			state: "complete",
 			data: {
 				operation: "resurrect",
-				parameters: { agents: params.agents.map((agent) => ({ ...agent, ...(agent.channels ? { channels: [...agent.channels] } : undefined) })), source },
+				parameters: { agents: params.agents.map(({ id, sessionId, task, model }) => ({ id, sessionId, task, model })), source },
 				result: {
 					affectedAgents: data.agents.map((agent) => ({
 						path: agent.path,
@@ -1750,13 +1526,10 @@ type AvailableModel = ReturnType<ExtensionContext["modelRegistry"]["getAvailable
 
 /** Tool parameter schemas, shared by tool registration and handler types. */
 const AgentItemSchema = Type.Object({
-	id: Type.String({ description: "Unique identifier for this agent among the parent's active agents" }),
+	id: Type.String({ description: "Local handle: letters, digits, hyphens, underscores or dot-separated segments; parent, user and all are reserved." }),
 	persona: Type.Optional(Type.String({ description: "Persona name — the `name` of a discovered agent definition (omit for a default general-purpose agent)" })),
 	model: Type.Optional(Type.String({ description: "Tier (cheap, medium, smart, frontier) or concrete model id. A persona model pin outranks this value." })),
-	task: Type.String({ description: "Task description for this agent" }),
-	channels: Type.Optional(Type.Array(Type.String(), {
-		description: "Peer agent ids this agent can send to. The parent is always allowed.",
-	})),
+	task: Type.String({ description: "Assignment visible to the entire team" }),
 	cwd: Type.Optional(Type.String({
 		description:
 			"Working directory for this agent. Relative paths resolve against the parent's cwd. " +
@@ -1769,7 +1542,6 @@ const ResurrectItemSchema = Type.Object({
 	id: Type.String({ description: "Unique identifier for the resurrected agent among the parent's active agents" }),
 	sessionId: Type.String({ description: "session_id surfaced by a prior teardown report" }),
 	model: Type.Optional(Type.String({ description: "Tier (cheap, medium, smart, frontier) or concrete model id. Omit to keep the model the session last ran on. A persona model pin outranks this value." })),
-	channels: Type.Array(Type.String(), { description: "Peer agent ids this agent can send to (re-declared fresh; siblings resurrected in the same batch are valid targets). Parent is always allowed." }),
 	task: Type.String({ description: "Directive the agent runs on resurrection" }),
 });
 
@@ -1780,17 +1552,6 @@ const SubagentParamsSchema = Type.Object({
 const ForkParamsSchema = Type.Object({
 	id: Type.String({ description: "Unique identifier for the forked agent" }),
 	task: Type.String({ description: "Task description for the forked agent" }),
-});
-
-const SendParamsSchema = Type.Object({
-	to: Type.String({ description: "Target agent id or 'parent'" }),
-	message: Type.String({ description: "Message content" }),
-	expectResponse: Type.Optional(Type.Boolean({ description: "Wait for a response (blocking). Default: false.", default: false })),
-});
-
-const RespondParamsSchema = Type.Object({
-	correlationId: Type.String({ description: "The correlation_id from the incoming agent_message" }),
-	message: Type.String({ description: "Response content" }),
 });
 
 const CheckStatusParamsSchema = Type.Object({ agent: Type.Optional(Type.String({ description: "Agent id to query. Omit for summary of all active agents." })) });
@@ -1806,8 +1567,6 @@ const InterruptParamsSchema = Type.Object({ agents: Type.Optional(Type.Array(Typ
 /** Parameters each tool handler receives, derived from its schema. */
 type SubagentToolParams = Static<typeof SubagentParamsSchema>;
 type ForkToolParams = Static<typeof ForkParamsSchema>;
-type SendToolParams = Static<typeof SendParamsSchema>;
-type RespondToolParams = Static<typeof RespondParamsSchema>;
 type CheckStatusToolParams = Static<typeof CheckStatusParamsSchema>;
 type TeardownToolParams = Static<typeof TeardownParamsSchema>;
 type ResurrectToolParams = Static<typeof ResurrectParamsSchema>;
@@ -1828,7 +1587,6 @@ function formatAgentStatusDetail(status: AgentStatus): string {
 	const lines = [
 		`Agent: ${status.id}`,
 		`State: ${status.state}`,
-		`Channels: ${status.channels.join(", ")}`,
 	];
 	if (status.agentDef) {lines.push(`Agent definition: ${status.agentDef}`);}
 	if (status.model) {lines.push(`Model: ${modelDisplayName(status.model, status.thinkingLevel)}`);}
@@ -1839,6 +1597,5 @@ function formatAgentStatusDetail(status: AgentStatus): string {
 	}
 	const totalInput = status.usage.input + status.usage.cacheRead + status.usage.cacheWrite;
 	lines.push(`Usage: ↑${totalInput} ↓${status.usage.output} $${status.usage.cost.toFixed(4)} (${status.usage.turns} turns)`);
-	if (status.pendingCorrelations.length > 0) {lines.push(`Pending correlations: ${status.pendingCorrelations.join(", ")}`);}
 	return lines.join("\n");
 }

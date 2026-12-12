@@ -1,47 +1,28 @@
 # Agent Coordination
 
-Use this reference when agents need peer channels, messages, waits, or blocking requests.
+## Choose the board
 
-## Topology
+A team is one parent and its direct children. They share a persistent, ordered board, including assignments from `subagent`, `fork`, and `resurrect`. Mentions in assignment text don't trigger notifications.
 
-Start with the smallest topology.
+- **Upstream:** your parent, your siblings, and you.
+- **Downstream:** you and your direct children.
 
-- The parent is always available. Do not declare a parent channel.
-- Declare peer channels only for real lateral communication.
-- More channels create more noise and invite unnecessary messages.
+If you belong to both teams, specify `board` on every read and post. Nothing crosses boards automatically. Relay only what the other team needs.
 
-Channel references are validated when the group starts. Reference only agents that exist in the same spawn set.
+Use `board_read({board: "upstream"})` to find members and catch up. The newest page comes first, in ascending sequence order. Pass `nextBefore` as `before` for older posts.
 
-## Fire-and-forget
+## Coordinate by mention
 
-Use the default `send` mode for status updates, heads-ups, intermediate findings, and coordination. The sender continues immediately. Do not use a fire-and-forget message as a completion signal or as a duplicate of the final response.
+Everyone on the board can read every post. A mention selects whom to wake, not who can read it.
 
-## Completion reporting
+- `board_post({board: "upstream", message: "@api Which type should the client import?"})` asks a sibling. Reply on the same board. Mention the asking agent to wake it; human posts come from `user`.
+- Use `@parent` for the board owner, and `@all` only when everyone needs to act. You never wake yourself.
+- Mention an idle agent by ID to give it more work. Omit mentions to record context quietly. Unknown handles reject the post; escape literal handles as `\@name`.
 
-An agent completes its task by returning its final response and going idle. The parent receives that result through the idle notification. The agent does not need to send a separate completion message.
+Posting returns immediately. Continue independent work. If blocked, ask for a mention when the answer is ready, then call `board_wait({})`. A mention on either board or a child notice can wake you. Check what arrived; a five-minute timeout is neither an answer nor completion. Read the board for missed context before waiting again.
 
-Let idle notifications drive completion. Do not poll status. Use `await_agents` when results must arrive before the parent continues.
+## Collect results
 
-## Blocking sends
+Finish with your final text. It goes to your immediate parent automatically; don't post a second copy.
 
-Set `expectResponse=true` only when the sender cannot continue without the reply. The call stays open until the target responds with the matching correlation id.
-
-Use blocking sends for:
-
-- a question that gates the sender's next action;
-- a scatter-gather query that needs all perspectives; or
-- synchronous coordination where continuing would produce invalid work.
-
-For scatter-gather, send to all targets in the same turn so the requests run concurrently.
-
-## Deadlock awareness
-
-Blocking dependencies must form an acyclic graph. The broker rejects a send that creates a cycle.
-
-Safe forms include:
-
-- **Unidirectional blocking:** one agent waits for another, which never waits back.
-- **Parent mediation:** agents wait on the parent, and the parent waits on agents.
-- **Mixed coordination:** peer messages use fire-and-forget while blocking waits point toward the parent.
-
-Avoid a blocking ring. If an agent can continue without a reply, use fire-and-forget instead.
+As parent, collect results from idle notices and use `await_agents` for outstanding children. A queued `<board_post>` mention interrupts the wait. Handle it, then resume waiting for missing results. Don't poll status or count a post as a completed task.

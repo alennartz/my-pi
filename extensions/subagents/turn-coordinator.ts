@@ -4,6 +4,7 @@ import type { AgentPath } from "./agent-path.js";
 import type { AgentSessionRegistry } from "./agent-session-registry.js";
 import { isSettledState } from "./agent-set.js";
 import type { AgentCompletionOutcome, SubagentManager } from "./agent-set.js";
+import type { BoardPost } from "./team-board.js";
 import { serializeAgentComplete, serializeAwaitStatus } from "./messages.js";
 import { NotificationQueue } from "./notification-queue.js";
 import type { Notice, NoticeDelivery } from "./notification-queue.js";
@@ -119,9 +120,20 @@ export class TurnCoordinator {
 
 	// Parent notices.
 
-	queueMessage(content: string, card: SubagentCard): void {
-		this.queue.queue({ kind: "message", content, card });
+	queueDiagnostic(id: string, message: string): void {
+		this.queue.queue({ kind: "message", content: `<agent_diagnostic from="${id}">\n${message}\n</agent_diagnostic>` });
 		this.interruptWait?.();
+	}
+
+	queuePost(board: "upstream" | "downstream", post: BoardPost): void {
+		const body = post.message.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+		const content = `<board_post board="${board}" from="${post.author}" sequence="${post.sequence}">\n${body}\n</board_post>`;
+		this.queue.queue({ kind: "message", content, post: { ...post, board } });
+		this.interruptWait?.();
+	}
+
+	waitForBoard(signal?: AbortSignal): Promise<boolean> {
+		return this.queue.waitForNotice(signal);
 	}
 
 	deliverRemoval(ref: ChildRef, content: string, card: SubagentCard, ids: readonly string[]): void {
@@ -193,16 +205,6 @@ export class TurnCoordinator {
 		onProgress: (statuses: readonly SubagentAgentStatus[]) => void,
 	): Promise<AwaitReport> {
 		const manager = this.manager();
-		const blocked = manager.getBlockedSenders().filter((pending) => ids.includes(pending.from));
-		if (blocked.length > 0) {
-			const names = blocked.map((pending) => pending.from);
-			const text = `Cannot wait: ${names.join(", ")} ${names.length === 1 ? "is" : "are"} blocked on a response from you, ` +
-				`so ${names.length === 1 ? "it" : "they"} cannot settle until you answer. ` +
-				"Call respond for each pending correlation_id (the question arrived as an <agent_message>), " +
-				"then call await_agents again if you still need to wait.";
-			const statuses = this.currentStatuses(ids);
-			return { text, statuses, interrupted: true, error: `Cannot wait: ${names.join(", ")} must receive your response before settling.` };
-		}
 		if (this.queue.hasMessages()) {
 			return {
 				text: "A message reached you before this wait began. It follows this result; read it before you wait again.",
@@ -338,7 +340,7 @@ export class TurnCoordinator {
 			return child !== undefined && this.ledger.hold(child).held;
 		})) {
 			const total = manager.getAgentStatuses().length;
-			content += `\n\nAll ${total} agent${total === 1 ? "" : "s"} have settled. Use send to ask questions or continue their work. When you're done with them, call teardown to clean up.`;
+			content += `\n\nAll ${total} agent${total === 1 ? "" : "s"} have settled. Use board_post with @mentions to ask questions or continue their work. When you're done with them, call teardown to clean up.`;
 		}
 		this.queue.queue({ kind: "completion", settles: { ref, ids }, content, card: completionCard(ref.path, settlement, replaced) });
 	}
@@ -351,6 +353,7 @@ export class TurnCoordinator {
 		const deliveryId = randomUUID();
 		this.inFlight.set(deliveryId, { notices, mode });
 		const cards = notices.flatMap((notice) => notice.card ? [notice.card] : []);
+		const boardPosts = notices.flatMap((notice) => notice.post ? [notice.post] : []);
 		const ids = notices.flatMap((notice) => notice.settles?.ids ?? []);
 		const text = notices.map((notice) => notice.content).join("\n");
 		const content = ids.length > 0 ? text : truncateMiddle(text).content;
@@ -358,7 +361,10 @@ export class TurnCoordinator {
 			customType: "subagents",
 			content,
 			display: true,
-			details: { ...messageCardDetails(cards), subagentNoticeId: deliveryId, ...settlementReceiptDetails(content, ids) },
+			details: {
+				...messageCardDetails(cards), subagentNoticeId: deliveryId, ...settlementReceiptDetails(content, ids),
+				...(boardPosts.length > 0 ? { boardPosts, boardPostsOnly: boardPosts.length === notices.length } : undefined),
+			},
 		};
 		this.pi.sendMessage(message, mode === "trigger" ? { triggerTurn: true } : { triggerTurn: false });
 		if (mode !== "trigger" && requested !== "context") {this.reconcile();}

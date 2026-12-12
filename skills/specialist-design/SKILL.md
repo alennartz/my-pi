@@ -30,7 +30,7 @@ model: smart
 - **`name`** (required, string) — Unique identifier. Used in the `persona` field of the `subagent` tool, and as the persona name of a `kind: persona` workspace `AGENTS.md`. Files without a `name` are silently skipped during discovery.
 - **`description`** (required, string) — What this agent does. Read by the orchestrator at group-design time to decide whether to use this specialist. Files without a `description` are silently skipped during discovery.
 - **`invocation`** (optional, `explicit`) — Marks the persona as opt-in. The orchestrator uses it only when the user explicitly requests the persona's narrow specialty or audit, not for a generic task that happens to resemble it.
-- **`tools`** (optional, comma-separated) — Filters available tools. Only the listed tools are visible to the agent. Omit to give the agent all available tools.
+- **`tools`** (optional, comma-separated) — Limits the tool set. Child and workspace persona allowlists exclude `ask_user` and always include `board_read`, `board_post`, and `board_wait`. Omit for the default tool set.
 - **`skills`** (optional, comma-separated) — Skill names to make available. Resolved to filesystem paths via `resolveSkillPaths` at spawn time. When specified, the agent starts with `--no-skills` and only the listed skills are loaded (via `--skill` flags). In root sessions the filter is softer — see the slash-command limitation under [Persona Sources and Precedence](#persona-sources-and-precedence).
 - **`model`** (optional, string) — Pins the agent's model. Accepts a **tier name** (`cheap`, `medium`, `smart`, `frontier`) — the preferred vocabulary — or a concrete model id. Tier names resolve to concrete models at spawn time from the model-tiers config (`~/.pi/agent/model-tiers.json`, with a trusted-project `.pi/model-tiers.json` override); an unconfigured or unavailable tier falls back to the session default model. You may also append a thinking-effort suffix to any model id with `:<level>` (levels: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) — e.g. `anthropic/claude-opus-4-8:xhigh`. Tier names don't accept suffixes; a tier carries whatever level its config encodes. Omit the model field entirely to inherit the current session's model and thinking level. (Use the `list_models` tool to see the full catalog when you need a specific model id.) The field is a **pin**: it wins over an explicit `model` argument on the `subagent` tool, which is gap-filling only — it applies when the active persona declares no `model`.
 
@@ -136,7 +136,7 @@ The system prompt should be **invocation-independent** — it describes *who the
 
 ### Task String
 
-Per-invocation mission. Provided in the `task` field of the `subagent` call. Changes every time the specialist is used. This is the *what* and the *where*: what to do, which files, what constraints apply this time.
+Per-invocation mission. Provided in the `task` field of the `subagent` call. Changes every time the specialist is used. Specify what to do, which files, and which constraints apply this time. The whole team can read the assignment; omit secrets.
 
 ### What Belongs Where
 

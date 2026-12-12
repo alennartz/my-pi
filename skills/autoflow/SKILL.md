@@ -119,7 +119,7 @@ For each phase, spawn a single subagent using the `subagent` tool. Set the subag
 ```
 Read and follow the skill at `<resolved-absolute-path>` for topic `<topic>`.
 
-If you need clarification or encounter ambiguity, use `send(to='parent', expectResponse=true)` to ask. Do not stop or complete without finishing the phase.
+For clarification, use `board_post` on `upstream` to ask `@parent`. If blocked, use `board_wait({})` until answered. A timeout is not phase completion.
 ```
 
 The skill-to-phase mapping:
@@ -140,11 +140,7 @@ The skill-to-phase mapping:
 
 After spawning a subagent, call `await_agents` to wait for completion.
 
-If an `<agent_message>` interrupt arrives with `response_expected="true"`:
-1. Read the subagent's question.
-2. If you can answer it from your context (plan, architecture, brainstorm), respond directly using `respond`.
-3. If you can't answer it — the question requires user judgment — relay it to the user, get their answer, then call `respond`.
-4. After responding, call `await_agents` again to resume waiting.
+A `<board_post>` mention interrupts the wait. Answer phase questions from the plan, architecture, or brainstorm; ask the user for decisions those artifacts don’t settle. Post the answer on `downstream`, mentioning the phase agent by ID to wake it. Resume `await_agents` if its result is still outstanding.
 
 ### MANDATORY: Transition Validation
 
@@ -166,7 +162,7 @@ When the plan contains `### Interaction Mocks`, the transition check validates e
 
 **If validation passes:** tear down the subagent and proceed to the next phase.
 
-**If validation fails:** the subagent stopped before finishing. Its last output will be visible to you — read it to understand why it stopped early. Then use `send(to='<agent-id>')` to instruct it to continue working until the phase is complete, and call `await_agents` again. Do **not** tear down and relaunch — the subagent still holds its full context and is better positioned to resume than a fresh agent starting from scratch.
+**If validation fails:** the subagent stopped before finishing. Its last output will be visible to you — read it to understand why it stopped early. Use `board_post` on `downstream` to mention the same agent with the failed check and instructions to continue. Call `await_agents` again. Do **not** tear down and relaunch — the subagent still holds its full context and is better positioned to resume than a fresh agent starting from scratch.
 
 If the subagent repeatedly goes idle without passing validation (no progress between attempts), escalate to the user with a summary of what the subagent produced, what's missing, and why it appears stuck.
 
@@ -221,7 +217,7 @@ If uncertain, ask the user. When skipping, note the reason in your acknowledgmen
 
 When not skipped, spawn a `manual-test` subagent using the skill mapping above. The task string may include focus hints — areas of the change that warrant special scrutiny, or areas to deliberately skip (e.g. unchanged surfaces not touched by this topic).
 
-If manual-testing escalates via `send(to='parent', expectResponse=true)`, relay the question to the user as with any other phase. If manual-testing finishes with *Open Issues* populated in `docs/manual-tests/<topic>.md`, surface that to the user before proceeding to cleanup — they may want to resolve the issues or loop back through earlier phases rather than close out.
+If manual-testing finishes with *Open Issues* populated in `docs/manual-tests/<topic>.md`, surface that to the user before proceeding to cleanup — they may want to resolve the issues or loop back through earlier phases rather than close out.
 
 ## Escalation
 
@@ -240,4 +236,4 @@ The user can always intervene — they see the subagent activity in real time.
 - **Brainstorm and architect are always interactive.** Don't automate the creative and decision-making phases.
 - **One subagent per phase, sequential.** No parallelism across phases — each phase depends on the previous one's artifact.
 - **The plan is the source of truth.** Subagents read the plan themselves; don't duplicate plan content in task strings.
-- **Continue before retrying.** When a subagent stalls, send it a message to continue — don't discard its context by relaunching. Escalate if it can't make progress.
+- **Continue before retrying.** Mention a stalled subagent with instructions to continue rather than discarding its context by relaunching. Escalate if it can't make progress.

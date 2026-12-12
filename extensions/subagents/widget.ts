@@ -1,6 +1,6 @@
 /**
  * Subagent dashboard widget — a WrapPanel of bordered cards showing per-agent
- * state, activity, channels, context fill, and token usage. Implements the TUI
+ * state, activity, task, context fill, and token usage. Implements the TUI
  * Component interface for use with the setWidget factory overload.
  */
 
@@ -138,7 +138,7 @@ export class SubagentDashboard implements Component {
 	 *  Line 0: top border
 	 *  Line 1: identity (agent def + model)
 	 *  Line 2: activity (truncated to one line)
-	 *  Line 3: channels
+	 *  Line 3: task
 	 *  Line 4: bottom border with stats
 	 */
 	private renderBox(s: AgentStatus, boxWidth: number): string[] {
@@ -188,14 +188,13 @@ export class SubagentDashboard implements Component {
 		const actColor = dimmed ? "dim" : activityColor;
 		const line2 = this.interiorLine(t.fg(actColor, truncateToWidth(activityText, innerWidth)), innerWidth, bc, failed);
 
-		// ── Line 4: channels ──
-		const channelText = this.formatChannels(s, dimmed);
-		const line4 = this.interiorLine(truncateToWidth(channelText, innerWidth, "…", false), innerWidth, bc, failed);
+		const task = s.task.replaceAll(/\s+/g, " ");
+		const line3 = this.interiorLine(t.fg(identityColor, truncateToWidth(task, innerWidth)), innerWidth, bc, failed);
 
 		// ── Bottom border ──
 		const bottomLine = this.renderBottomBorder(s, boxWidth, bc, failed);
 
-		return [topLine, line1, line2, line4, bottomLine];
+		return [topLine, line1, line2, line3, bottomLine];
 	}
 
 	/** Wrap interior content in border chars, padded to innerWidth. */
@@ -328,21 +327,4 @@ export class SubagentDashboard implements Component {
 	}
 
 // Helpers
-
-	/** Format channel list with waiting-for highlighting. */
-	private formatChannels(s: AgentStatus, dimmed: boolean): string {
-		const t = this.theme;
-		const waitSet = new Set(s.waitingFor);
-
-		const waited = s.channels.filter((c) => waitSet.has(c));
-		const rest = s.channels.filter((c) => !waitSet.has(c));
-		const ordered = [...waited, ...rest];
-
-		const parts = ordered.map((c) => {
-			if (waitSet.has(c)) {return t.fg("warning", c);}
-			return t.fg(dimmed ? "dim" : "muted", c);
-		});
-
-		return parts.join(t.fg("dim", " · "));
-	}
 }

@@ -2,7 +2,7 @@ import { childAgentPath } from './agent-path.js';
 import type { AgentPath } from './agent-path.js';
 import { createManagedChildSession } from './managed-child-session.js';
 import type { ChildSessionConfig, ChildSessionHooks, ChildSessionRuntimeReplaced, ManagedChildSession, ManagedChildSessionDependencies } from './managed-child-session.js';
-import type { MessagePort } from "./message-router.js";
+import type { BoardPort } from "./team-board.js";
 import { createSessionTreeStore } from "./scoped-store.js";
 import type { SessionTreeStore } from "../../lib/session-tree-store.js";
 import { randomUUID } from "node:crypto";
@@ -86,11 +86,6 @@ export type AgentOperationalSnapshot = Readonly<{
 	lastTurnInput: number;
 	contextWindow?: number;
 	hasSubgroup: boolean;
-	pendingCorrelations: readonly string[];
-	/** Local ids retained for existing status and activity projections. */
-	waitingFor: readonly string[];
-	/** Root-relative targets captured when each pending correlation began. */
-	waitingForPaths?: readonly AgentPath[];
 	/** The user holds this child's settled results back from its parent. */
 	held?: boolean;
 	/** Set while the hold keeps a settled result from the parent. */
@@ -112,7 +107,6 @@ export type AgentNodeSnapshot = Readonly<{
 	/** Winning active persona presentation metadata. */
 	persona?: string;
 	personaIcon?: string;
-	channels: readonly string[];
 	operational: AgentOperationalSnapshot;
 }>;
 export type RegistryEvent =
@@ -144,13 +138,12 @@ export type CreateAgentNodeRequest = {
 	/** Winning persona metadata, separate from the requested definition key. */
 	persona?: string;
 	personaIcon?: string;
-	channels: string[];
 	/**
 	 * Child construction inputs, including the spawn-declared `persona` payload.
 	 * The registry forwards this object into `ChildSessionConfig` as-is — the
 	 * payload lives only there, never in a second registry-side store.
 	 */
-	session: Omit<ChildSessionConfig, "path" | "scope"> & { uplink: MessagePort };
+	session: Omit<ChildSessionConfig, "path" | "scope"> & { uplink: BoardPort };
 	hooks: ChildSessionHooks;
 	initialOperational: AgentOperationalSnapshot;
 };
@@ -364,7 +357,6 @@ export class AgentSessionRegistry {
 					agentDef: request.agentDef,
 					persona: request.persona,
 					personaIcon: request.personaIcon,
-					channels: [...request.channels],
 					operational: request.initialOperational,
 				}) as AgentNodeSnapshot;
 				this.stagedSnapshots.set(pathKey, structuralSnapshot);
@@ -414,7 +406,7 @@ export class AgentSessionRegistry {
 						kind: "child",
 						registry: this,
 						path,
-						identity: { id: request.localId, task: request.task, channels: [...request.channels] },
+						identity: { id: request.localId, task: request.task },
 						uplink: request.session.uplink,
 						services: this.services,
 					},

@@ -4,14 +4,15 @@ import type { AgentPath } from "./agent-path.js";
 import type { AgentSessionRegistry } from "./agent-session-registry.js";
 import { createSubagentsExtension } from './scoped-extension.js';
 import type { SubagentScope } from './scoped-extension.js';
-import type { MessagePort } from "./message-router.js";
+import type { BoardPort } from "./team-board.js";
 
 const ALL_TOOLS = [
 	"list_models",
 	"subagent",
 	"fork",
-	"send",
-	"respond",
+	"board_read",
+	"board_post",
+	"board_wait",
 	"check_status",
 	"teardown",
 	"resurrect",
@@ -37,9 +38,8 @@ function childScope(path: AgentPath = ["worker"]): SubagentScope {
 		identity: {
 			id: path.at(-1) ?? "worker",
 			task: "do the work",
-			channels: ["parent"],
 		},
-		uplink: {} as MessagePort,
+		uplink: {} as BoardPort,
 	};
 }
 
@@ -102,12 +102,12 @@ describe("createSubagentsExtension root scope", () => {
 		await expect(pending).rejects.toThrow(/cancel/i);
 	});
 
-	it("serializes lifecycle tools so a same-turn send cannot outrun a spawn", async () => {
+	it("serializes lifecycle tools so a same-turn post cannot outrun a spawn", async () => {
 		const pi = makePi();
 		await createSubagentsExtension({ kind: "root" })(pi as any);
 		const tools = pi.registerTool.mock.calls.map(([tool]) => tool);
 
-		for (const name of ["subagent", "fork", "resurrect"]) {
+		for (const name of ["subagent", "fork", "resurrect", "board_post", "board_wait"]) {
 			expect(tools.find((tool) => tool.name === name)?.executionMode).toBe("sequential");
 		}
 	});

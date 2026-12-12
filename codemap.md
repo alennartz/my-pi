@@ -124,30 +124,25 @@ Remote Bash and file tools that leave Pi's built-in tools local.
 
 ### Subagents
 
-Long-lived in-process subagent orchestration extension — creates and manages SDK child sessions with channel-based messaging and incremental membership. Each child owns an SDK-created `ModelRuntime`, backed by the common persisted Pi configuration rather than a parent in-memory auth or model registry. Includes agent definitions and skills for using/creating agents.
+Long-lived in-process subagent orchestration extension — creates and manages SDK child sessions with persistent team boards and incremental membership. Each child owns an SDK-created `ModelRuntime`, backed by the common persisted Pi configuration rather than a parent in-memory auth or model registry. Includes agent definitions and skills for using/creating agents.
 
 **Responsibilities:**
 
-- Own the root registry and one manager per child scope. Each manager controls its immediate children and their channels.
+- Own the root registry and one manager per child scope. Each manager owns its direct children and a board for that team.
 - Create and resume isolated child runtimes. Persist each child's session and lifecycle under its parent.
 - Resolve the active persona, its tool and skill policy, and its model before binding the child. See [Extensions](docs/extensions.md) for configuration and precedence.
-- Route messages locally and reject wait cycles. Record child results by incarnation and deliver them through an await or notice.
+- Publish assignments, keep posts ordered, and wake only mentioned teammates. Record child results by incarnation and deliver them through an await or notice.
 - Persist explicit user holds. Sessions and results do not depend on whether a Pimote view is open.
-- Expose the hierarchy, guarded controls, borrowed child-session leases, and pure presenters through one Pimote provider per root.
+- Expose the hierarchy, guarded controls, borrowed child-session leases, pure presenters, and live board history and posting through one Pimote provider per root.
 - Record new child and descendant usage in native Pi session totals. Publish those totals for Pimote topology nodes without changing manager or quota accounting.
 - Render the TUI dashboard and report live work to Pimote's idle-reap guard.
 
 **Dependencies:** Persona Workspaces (imports its pure `declaration.ts` persona parser for spawn-time active-persona selection; a one-way code dependency — see that module for the reciprocal registry dependency); Pimote SDK (registers the root-scoped subagent provider)
 
 **Files:**
-- `extensions/subagents/session-owner.ts`, `extensions/subagents/agent-set.ts`, and `extensions/subagents/managed-child-session.ts`: tool bindings, manager operations, and child runtime ownership.
-- `extensions/subagents/agent-session-registry.ts`, `extensions/subagents/control-port.ts`, `extensions/subagents/persistence.ts`, and `extensions/subagents/session-snapshot.ts`: tree identity, guarded mutations, lifecycle records, and restore.
-- `extensions/subagents/settlements.ts`, `extensions/subagents/settlement-receipts.ts`, and `extensions/subagents/turn-coordinator.ts`: waits and result delivery. Receipts verify the parent branch's model-facing text. Direct removal retains uncommitted answers.
-- `extensions/subagents/notification-queue.ts` and `extensions/subagents/message-router.ts`: parent notices and agent messaging.
-- `extensions/subagents/provider.ts`, `extensions/subagents/presenters.ts`, `extensions/subagents/presenters-legacy.ts`, and `extensions/subagents/tool-progress.ts`: SDK integration and card data from native Pi events and sessions.
-- `extensions/subagents/tool-results.ts`, `extensions/subagents/child-tool-policy.ts`, and `extensions/subagents/child-session-marker.ts`: model-facing results, tool policy, and persona binding.
-- `extensions/subagents/session-usage.ts`: observe usage in native child sessions, forward new charges to the parent, and signal changes to the topology provider.
-- `extensions/subagents/activity.ts`, `extensions/subagents/status-display.ts`, and `extensions/subagents/model-tiers.ts`: idle reap, TUI status, and model selection.
+- `extensions/subagents/**` — `session-owner.ts` binds tools and scoped sessions; `agent-set.ts` and `managed-child-session.ts` manage children; `agent-session-registry.ts`, `control-port.ts` and `persistence.ts` own live identity, guarded controls and restore.
+- `team-board.ts` owns membership, mention delivery, the per-parent log and the root feed. `board-tools.ts` selects the local board; `notification-queue.ts` and `turn-coordinator.ts` join notices to turns. `settlements.ts` and `settlement-receipts.ts` deliver child results independently of board traffic.
+- `provider.ts` exposes the tree to Pimote. `presenters*.ts` render current and historical transcripts. `session-usage.ts` forwards native usage; `activity.ts` reports live work to the idle reaper.
 - `vitest.config.ts` (repo root — test runner config)
 - `skills/orchestrating-agents/SKILL.md`
 - `skills/orchestrating-agents/PATTERNS.md`

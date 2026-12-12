@@ -62,16 +62,16 @@
  *                          `model` gap-fill; a child spawned into an
  *                          arbitrary folder loads that folder's project
  *                          resources (project skill, plain AGENTS.md as
- *                          context, project `.pi/extensions`); messaging
- *                          (expect-response and fire-and-forget) works.
+ *                          context, project `.pi/extensions`); board reads
+ *                          include quiet posts and mentions wake only targets.
  *   D2 override+resurrect — a named persona spawned into a persona workspace
  *                          loses wholesale to the workspace (body + pin),
  *                          the override notice names both and the subagent
  *                          tool result carries the override note; after
  *                          teardown the
  *                          workspace file is edited and the resurrected child
- *                          re-resolves its tool policy from the edited file
- *                          while its persisted model survives; a fork child
+ *                          re-resolves its tool policy and model pin from
+ *                          the edited file; a fork child
  *                          wears the inherited workspace persona; a bogus
  *                          resurrect errors cleanly.
  *
@@ -102,6 +102,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 const __dirname = import.meta.dirname;
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
@@ -310,7 +311,10 @@ function toolsOf(p) {
 	return (p.tools || [])
 		.map((t) => t.name || (t.function && t.function.name))
 		.filter(Boolean)
-		.sort();
+		.sort((a, b) => a.localeCompare(b));
+}
+function hasPersonaTools(actual, ...declared) {
+	return isDeepStrictEqual(actual, [...declared, "board_read", "board_post", "board_wait"].sort((a, b) => a.localeCompare(b)));
 }
 function payloads(probeOut) {
 	return readNdjson(probeOut).map((p) => ({ raw: p, sys: systemOf(p), tools: toolsOf(p) }));
@@ -509,7 +513,7 @@ function makeFxFixture(root) {
 	return dir;
 }
 
-const FULL_TOOL_V1 = "read, bash, subagent, fork, teardown, resurrect";
+const FULL_TOOL_V1 = "read, bash, subagent, fork, await_agents, teardown, resurrect";
 
 // checks
 
@@ -559,7 +563,7 @@ async function R1(root, agentDir, probeOut) {
 			thinkingLevel: state.thinkingLevel,
 			availableThinkingLevels: thinkingLevels,
 		});
-		check("r1_tools_bind", JSON.stringify(p[0]?.tools) === JSON.stringify(["bash", "read", "respond"]), {
+		check("r1_tools_bind", hasPersonaTools(p[0]?.tools, "read", "bash"), {
 			tools: p[0]?.tools,
 		});
 		check(
@@ -753,9 +757,9 @@ async function R6(root, agentDir, probeOut) {
 			!!resumed && resumed.sys.includes("R6-BODY-62") && !resumed.sys.includes("R6-BODY-61"),
 			{},
 		);
-		check("r6_tools_rebind", !!resumed && JSON.stringify(resumed.tools) === JSON.stringify(["read", "respond"]), {
+		check("r6_tools_rebind", hasPersonaTools(resumed?.tools, "read"), {
 			tools: resumed?.tools,
-			note: "the edited declaration's whitelist rebinds at the next open (exactly resolveChildToolPolicy normalization: ask_user dropped, respond appended); pi does not persist active tool selection across process restarts, so the rebind is also what restores the declared set",
+			note: "the edited declaration rebinds at the next open, including the team board tools",
 		});
 		check("r6_no_notice", noticesIn(entries).length === 0, {
 			notices: noticesIn(entries).map((n) => n.details),
@@ -766,7 +770,7 @@ async function R6(root, agentDir, probeOut) {
 }
 
 async function D1(root, agentDir, probeOut) {
-	log("── D1: spawned-identity + child project resources + messaging ──");
+	log("── D1: spawned-identity + child project resources + team board ──");
 	const dir = path.join(root, "D1", "work");
 	fs.mkdirSync(dir, { recursive: true });
 	const fx = makeFxFixture(root);
@@ -775,21 +779,16 @@ async function D1(root, agentDir, probeOut) {
 		await s.ready();
 		const prompt =
 			"Do exactly the following tool calls in order, then end your turn. Do not narrate. " +
-			"1. Call the subagent tool with await set to false and agents set to a single-element list: " +
-			`id 'zeta-child', persona 'zeta', task 'Reply with exactly the word ACK and nothing else, then stop.' ` +
-			"2. Call the subagent tool with await set to false and agents set to a single-element list: " +
-			`id 'eta-child', persona 'eta', model '${CFG.raw}', task 'Reply with exactly the word ACK and nothing else, then stop.' ` +
-			"3. Call the subagent tool with await set to false and agents set to a single-element list: " +
-			`id 'fx-child', cwd '${fx}', task 'Reply with exactly the word ACK and nothing else, then stop.' ` +
-			"4. Call the send tool with parameters to 'zeta-child', message 'Reply with exactly the word PONG and nothing else.', expectResponse true. " +
-			"5. Call the send tool with parameters to 'fx-child', message 'Reply with exactly the word PONG2 and nothing else.'.";
+			"1. Call subagent once with three agents, each with task 'Reply with exactly the word ACK and nothing else, then stop.': " +
+			`id 'zeta-child', persona 'zeta'; id 'eta-child', persona 'eta', model '${CFG.raw}'; id 'fx-child', cwd '${fx}'. ` +
+			"2. Call board_post with message 'D1-QUIET'. " +
+			"3. Call board_post with message '@zeta-child @fx-child D1-PING. Return PONG as your final text.' " +
+			"4. Call board_read with no arguments.";
 		await s.prompt(prompt);
 		const st = await s.request({ type: "get_state" }, (e) => e.success);
 		const { logFile } = persistencePaths(st.data?.sessionFile);
 
-		// Children run asynchronously; wait for their turns to persist. Replies may
-		// arrive as text OR inside a `respond` tool call, so the raw entry JSON is
-		// the oracle for messaging.
+		// Children run asynchronously; wait for their turns to persist.
 		const agents = await waitFor(() => {
 			const m = agentRecords(logFile);
 			const zeta = m.get("zeta-child");
@@ -842,18 +841,33 @@ async function D1(root, agentDir, probeOut) {
 			},
 		);
 
-		const zetaFile = agents.get("zeta-child").sessionFile;
-		const fxFile = agents.get("fx-child").sessionFile;
-		const messaging = await waitFor(
-			() =>
-				JSON.stringify(sessionEntries(zetaFile)).includes("PONG") &&
-				JSON.stringify(sessionEntries(fxFile)).includes("PONG2")
-					? true
-					: undefined,
-			150_000,
-			1000,
+		const read = s.toolResults("board_read").at(-1);
+		const page = read && !read.isError ? JSON.parse(read.result.content[0].text) : undefined;
+		const posts = page?.posts ?? [];
+		const quiet = posts.findIndex((p) => p.message === "D1-QUIET");
+		check(
+			"j1_board_read",
+			page?.board === "downstream" &&
+				[...agents.keys()].every((id) => page.members.includes(id)) &&
+				posts.filter((p) => p.kind === "assignment").length === agents.size &&
+				quiet >= 0 && posts.findIndex((p) => p.message.includes("D1-PING")) > quiet,
+			{ page },
 		);
-		check("j1_messaging", !!messaging, {});
+
+		const noticesFor = (id) => sessionEntries(agents.get(id).sessionFile)
+			.filter((e) => e.type === "custom_message" && e.customType === "subagents" &&
+				/<board_post\b[^>]*\bboard="upstream"/.test(e.content))
+			.map((e) => e.content)
+			.join("\n");
+		const targets = ["zeta-child", "fx-child"];
+		await waitFor(() => targets.every((id) => noticesFor(id).includes("D1-PING")), 150_000, 1000);
+		const notices = Object.fromEntries([...agents.keys()].map((id) => [id, noticesFor(id)]));
+		check(
+			"j1_board_mentions",
+			Object.entries(notices).every(([id, content]) =>
+				content.includes("D1-PING") === targets.includes(id) && !content.includes("D1-QUIET")),
+			{ notices },
+		);
 	} finally {
 		s.kill();
 	}
@@ -877,9 +891,10 @@ async function D2(root, agentDir, probeOut) {
 		const parentState = st0.data || {};
 		await s.prompt(
 			"Do exactly the following tool calls in order, then end your turn. Do not narrate. " +
-				"1. Call the subagent tool with await set to true and agents set to a single-element list: " +
+				"1. Call the subagent tool with agents set to a single-element list: " +
 				`id 'zeta-child', persona 'zeta', model '${CFG.raw}', task 'Reply with exactly the word ACK and nothing else, then stop.' ` +
-				"2. Call the teardown tool with agent 'zeta-child'.",
+				"2. Call await_agents for 'zeta-child' unless its result has already arrived. " +
+				"3. Call the teardown tool with agent 'zeta-child'.",
 		);
 		const teardown = s.toolResults("teardown").at(-1);
 		const teardownText = teardown
@@ -939,8 +954,6 @@ async function D2(root, agentDir, probeOut) {
 				(v1Notices[0].content || "").includes(path.join(dir, "AGENTS.md")),
 			v1Notices.map((n) => n.details),
 		);
-		// The calling LLM's awareness channel: the spawn tool result carries the
-		// override note naming the requested persona, the winner, and the cwd.
 		const spawnText = (s.toolResults("subagent") || [])
 			.map((r) => (r.result?.content || []).map((c) => c.text || "").join("\n"))
 			.join("\n");
@@ -974,10 +987,10 @@ async function D2(root, agentDir, probeOut) {
 		await s.prompt(
 			"Do exactly the following tool calls in order, then end your turn. Do not narrate. " +
 				"1. Call the resurrect tool with agents set to a single-element list: " +
-				`id 'zeta-child', sessionId '${sid}', channels [], task 'Reply with exactly the word ACK2 and nothing else, then stop.' ` +
+				`id 'zeta-child', sessionId '${sid}', task 'Reply with exactly the word ACK2 and nothing else, then stop.' ` +
 				"2. Call the fork tool with id 'fork-child', task 'Reply with exactly the word ACK3 and nothing else, then stop.' " +
 				"3. Call the resurrect tool with agents set to a single-element list: " +
-				"id 'bad-child', sessionId 'bogus-session-123', channels [], task 'x'.",
+				"id 'bad-child', sessionId 'bogus-session-123', task 'x'.",
 		);
 
 		const recs2 = agentRecords(logFile);
@@ -990,12 +1003,12 @@ async function D2(root, agentDir, probeOut) {
 		}, 120_000, 1000);
 
 		const zetaV2 = payloads(probeOut).find(
-			(x) => x.sys.includes("WS-BODY-44") && x.sys.includes(CHILD_IDENTITY) && x.tools.length === 3,
+			(x) => x.sys.includes("WS-BODY-44") && x.sys.includes("<id>zeta-child</id>"),
 		);
 		check(
 			"d2_resurrect_regates",
 			!!zetaV2 &&
-				JSON.stringify(zetaV2.tools) === JSON.stringify(["bash", "read", "respond"]) &&
+				hasPersonaTools(zetaV2.tools, "read", "bash") &&
 				String(zetaV2.raw.model).includes(CFG.pinA),
 			{ tools: zetaV2?.tools, model: zetaV2?.raw.model, expectedModel: CFG.pinA },
 		);
@@ -1005,14 +1018,9 @@ async function D2(root, agentDir, probeOut) {
 			notices: noticesIn(zeta2Entries).map((n) => n.details),
 		});
 
-		// Fork children wear the inherited workspace persona wholesale: the
-		// construction path binds the workspace declaration's model pin + tools,
-		// and the per-run prompt binding supplies its body. (Fork children carry
-		// no <subagent_identity> addendum — that is spawn-path-only.) Fork is a
-		// silent continuation: the persona carries over and announces nothing
-		// (takeovers are silent by design).
 		const forkPayload = payloads(probeOut).find(
 			(x) =>
+				x.sys.includes("<id>fork-child</id>") &&
 				x.sys.includes("WS-BODY-44") &&
 				!x.sys.includes("WS-BODY-33") &&
 				String(x.raw.model).includes(CFG.pinA),
@@ -1024,7 +1032,7 @@ async function D2(root, agentDir, probeOut) {
 				forkPayload.sys.trimStart().startsWith("You are wslead. WS-BODY-44") &&
 				!hasGenericPreamble(forkPayload.sys) &&
 				!forkPayload.sys.includes("ZETA-BODY-11") &&
-				JSON.stringify(forkPayload.tools) === JSON.stringify(["bash", "read", "respond"]) &&
+				hasPersonaTools(forkPayload.tools, "read", "bash") &&
 				forkNotices.length === 0,
 			{ tools: forkPayload?.tools, model: forkPayload?.raw.model, notices: forkNotices.map((n) => n.details),
 				note: "silent continuation: the persona carries over; no takeover announcements exist to inherit or re-emit" },
@@ -1111,7 +1119,7 @@ async function R7(root, agentDir, probeOut) {
 				!String(state.model?.id || "").includes(CFG.pinC) &&
 				thinkingLevelCheck(state.thinkingLevel, thinkingLevels) &&
 				!!after &&
-				JSON.stringify(after.tools) === JSON.stringify(["read", "respond"]),
+				hasPersonaTools(after.tools, "read"),
 			{
 				model: state.model?.id,
 				requestedThinkingLevel: CFG.think2,

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { formatAgentPath } from "./agent-path.js";
-import type { MessagePort } from "./message-router.js";
+import type { BoardPort } from "./team-board.js";
 
 type SdkState = {
 	managers: any[];
@@ -215,7 +215,7 @@ import { createManagedChildSession } from './managed-child-session.js';
 import type { ChildSessionConfig, ChildSessionHooks, ManagedChildSession, ManagedChildSessionDependencies } from './managed-child-session.js';
 import type { JsonValue } from "@earendil-works/pi-ai";
 
-const uplink = {} as MessagePort;
+const uplink = {} as BoardPort;
 const registry = {} as ChildSessionConfig["scope"]["registry"];
 let children: ManagedChildSession[] = [];
 
@@ -233,13 +233,12 @@ function makeConfig(
 			identity: {
 				id: "worker",
 				task: "inspect the change",
-				channels: ["parent"],
 			},
 			uplink,
 		},
 		modelRef: "provider/model:xhigh",
 		toolPolicy: {
-			allowedTools: ["read", "send", "respond"],
+			allowedTools: ["read", "board_read", "board_post", "board_wait"],
 			excludeTools: undefined,
 		},
 		skillPaths: ["/repo/skills/debugging/SKILL.md"],
@@ -319,7 +318,7 @@ describe("createManagedChildSession construction", () => {
 				scope: {
 					...makeConfig({ kind: "new", cwd: "/repo", sessionDir: "/sessions" }).scope,
 					path: agentPath,
-					identity: { id: "worker", task: "inspect the change", channels: ["parent"] },
+					identity: { id: "worker", task: "inspect the change" },
 				},
 			},
 		);
@@ -332,7 +331,7 @@ describe("createManagedChildSession construction", () => {
 			{
 				path: ["researcher", "worker"],
 				toolPolicy: {
-					allowedTools: ["read", "send", "respond"],
+					allowedTools: ["read", "board_read", "board_post", "board_wait"],
 					excludeTools: undefined,
 				},
 			},
@@ -360,7 +359,7 @@ describe("createManagedChildSession construction", () => {
 		const sessionOptions = sdk.state.sessionArgs[0];
 		expect(sessionOptions).toMatchObject({
 			model: { provider: "provider", id: "model" },
-			tools: ["read", "send", "respond"],
+			tools: ["read", "board_read", "board_post", "board_wait"],
 			thinkingLevel: "xhigh",
 		});
 		expect(sessionOptions.excludeTools).toBeUndefined();
@@ -446,7 +445,7 @@ describe("createManagedChildSession construction", () => {
 		secondConfig.scope = {
 			...secondConfig.scope,
 			path: ["researcher", "reviewer"],
-			identity: { id: "reviewer", task: "review the change", channels: ["parent"] },
+			identity: { id: "reviewer", task: "review the change" },
 		};
 		const second = await createManagedChildSession(secondConfig, dependencies, makeHooks());
 		children.push(first, second);

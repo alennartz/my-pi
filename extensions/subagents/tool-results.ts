@@ -65,21 +65,8 @@ export type AwaitResultData = SpawnResultData & {
 
 export const AwaitResultSchema = Type.Object({
 	agents: Type.Array(AgentRefSchema),
-	interrupted: Type.Optional(Type.Boolean({ description: "A message or response requirement interrupted the wait" })),
+	interrupted: Type.Optional(Type.Boolean({ description: "A board mention interrupted the wait" })),
 	error: Type.Optional(Type.String({ description: "Public reason the wait could not continue" })),
-});
-
-export type SendResultData = {
-	/** The peer's reply, or null when the wait was interrupted (the reply arrives later as a notification). */
-	response: string | null;
-	deferred: boolean;
-	correlationId?: string;
-}
-
-export const SendResultSchema = Type.Object({
-	response: Type.Union([Type.String(), Type.Null()]),
-	deferred: Type.Boolean(),
-	correlationId: Type.Optional(Type.String()),
 });
 
 export type InterruptTargetData = {
@@ -138,16 +125,13 @@ export type StatusAgentData = {
 	id: string;
 	state: string;
 	task: string;
-	channels: string[];
 	agentDef?: string;
 	model?: string;
 	lastActivity?: string;
 	lastOutputPreview?: string;
-	pendingCorrelations: string[];
 	lastTurnInput: number;
 	contextWindow?: number;
 	hasSubgroup: boolean;
-	waitingFor: string[];
 	usage: AgentUsage;
 }
 
@@ -160,16 +144,13 @@ export const StatusResultSchema = Type.Object({
 		id: Type.String(),
 		state: Type.String(),
 		task: Type.String(),
-		channels: Type.Array(Type.String()),
 		agentDef: Type.Optional(Type.String()),
 		model: Type.Optional(Type.String()),
 		lastActivity: Type.Optional(Type.String()),
 		lastOutputPreview: Type.Optional(Type.String()),
-		pendingCorrelations: Type.Array(Type.String()),
 		lastTurnInput: Type.Number(),
 		contextWindow: Type.Optional(Type.Number()),
 		hasSubgroup: Type.Boolean(),
-		waitingFor: Type.Array(Type.String()),
 		usage: UsageSchema,
 	})),
 });
@@ -191,7 +172,6 @@ export type TeardownAffectedAgentData = {
 	state: AgentState;
 	usage: AgentUsage;
 	task?: string;
-	channels?: string[];
 	model?: string;
 }
 
@@ -213,7 +193,6 @@ const TeardownAffectedAgentSchema = Type.Object({
 	]),
 	usage: UsageSchema,
 	task: Type.Optional(Type.String()),
-	channels: Type.Optional(Type.Array(Type.String())),
 	model: Type.Optional(Type.String()),
 });
 
@@ -279,16 +258,13 @@ export function statusData(status: AgentStatus): StatusAgentData {
 		id: status.id,
 		state: status.state,
 		task: status.task,
-		channels: [...status.channels],
 		agentDef: status.agentDef,
 		model: status.model ? modelDisplayName(status.model, status.thinkingLevel) : undefined,
 		lastActivity: status.lastActivity,
 		lastOutputPreview: outputPreview(status.lastOutput),
-		pendingCorrelations: [...status.pendingCorrelations],
 		lastTurnInput: status.lastTurnInput,
 		contextWindow: status.contextWindow,
 		hasSubgroup: status.hasSubgroup,
-		waitingFor: [...status.waitingFor],
 		usage: {
 			...status.usage,
 			...(status.usage.costBreakdown

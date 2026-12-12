@@ -12,8 +12,6 @@ const operational: AgentOperationalSnapshot = {
 	lastTurnInput: 200,
 	contextWindow: 800,
 	hasSubgroup: false,
-	pendingCorrelations: [],
-	waitingFor: [],
 };
 
 function child(path: AgentPath, sessionId: string, incarnation: string, patch: Partial<AgentOperationalSnapshot> = {}, sessionUsage = operational.usage): RegisteredAgentNode {
@@ -26,7 +24,6 @@ function child(path: AgentPath, sessionId: string, incarnation: string, patch: P
 		sessionId,
 		cwd: "/work",
 		task: `task of ${path.join("/")}`,
-		channels: ["parent"],
 		operational: { ...operational, ...patch },
 	};
 	const native = {

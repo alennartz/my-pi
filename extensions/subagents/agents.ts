@@ -27,7 +27,6 @@ export interface RegularAgentSpec {
 	/** Parent thinking level for an unpinned spawn; explicit model suffixes win in the child runtime. */
 	thinkingLevel?: string;
 	task: string;
-	channels?: readonly string[];
 	resumeSessionFile?: string;
 	/** Immutable skill paths resolved as part of this spawn request. */
 	skillPaths?: readonly string[];

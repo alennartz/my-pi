@@ -15,7 +15,7 @@ export interface PersistedAgentRecord {
 	id: string;
 	kind: AgentSpec["kind"];
 	task: string;
-	channels: string[];
+	channels?: string[];
 	agent?: string;
 	/** Winning active persona presentation metadata. */
 	personaName?: string;
@@ -114,7 +114,6 @@ function recordFromEvent(
 		id: event.id,
 		kind: event.kind,
 		task: event.task,
-		channels: event.channels,
 		agent: event.agent,
 		personaName: event.personaName,
 		personaIcon: event.personaIcon,

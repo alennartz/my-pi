@@ -79,7 +79,9 @@ Pi then delivers your first message in a new session as an autoflow invocation w
 
 ### Subagents
 
-The `subagents` extension provides long-lived subagent orchestration. Its tools spawn child pi sessions (optionally in their own working directories), communicate over channels, fork and resurrect sessions, and await with interrupts. A dashboard shows their status. When my-pi runs under Pimote, it publishes the hierarchy and semantic activity through a provider. Pimote can open an interactive view of an existing child session without creating a second runtime.
+The `subagents` extension spawns, forks, and resurrects child pi sessions, optionally in their own working directories. Each parent and its direct children share a persistent [team board](./docs/extensions.md#team-boards). Everyone on that board can read assignments and posts; an `@mention` wakes a teammate. Final results go to the immediate parent automatically.
+
+A dashboard shows agent status. Pimote shows the hierarchy and activity, lets you post as `user`, and can open an interactive view of a child without creating a second runtime.
 
 Subagent calls and agent definitions accept model tier names (`cheap`, `medium`, `smart`, `frontier`). Map tiers to model IDs in `~/.pi/agent/model-tiers.json`, or `.pi/model-tiers.json` for a single project.
 
@@ -112,7 +114,7 @@ The pipeline phase skills are hidden from the model. Only autoflow drives them.
 
 ### Extensions
 
-- **subagents** — subagent lifecycle, channel messaging, TUI dashboard
+- **subagents** — subagent lifecycle, team boards, TUI dashboard
 - **persona-workspaces** — an `AGENTS.md` with `kind: persona` turns the working directory into a named specialist, with model, tool, and skill bindings
 - **web-tools** — `web_search` (Brave; requires `BRAVE_API_KEY`) and `web_fetch`
 - **[ssh-tools](./docs/extensions.md#ssh-tools)**: persistent remote Bash and file tools alongside Pi's local tools

@@ -24,7 +24,7 @@ describe("shipped agent definitions", () => {
 			kind: "persona",
 			name: "scout",
 			description: expect.stringContaining("Read-only codebase search agent"),
-			tools: "read, bash, send",
+			tools: "read, bash",
 			model: "cheap",
 		});
 	});

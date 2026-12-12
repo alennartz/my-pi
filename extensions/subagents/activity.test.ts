@@ -5,7 +5,7 @@ import { createSubagentsExtension } from "./scoped-extension.js";
 import { hasLiveBackgroundWork } from './activity.js';
 import type { ActivityNode } from './activity.js';
 import type { AgentPath } from "./agent-path.js";
-import type { MessagePort } from "./message-router.js";
+import type { BoardPort } from "./team-board.js";
 
 // Helpers
 
@@ -39,8 +39,8 @@ function makePi(eventBus: EventBus) {
 	return { registerTool: vi.fn(), events: eventBus };
 }
 
-function node(path: string[], state: ActivityNode["operational"]["state"], waitingFor: string[] = []): ActivityNode {
-	return { path, operational: { state, waitingFor } };
+function node(path: string[], state: ActivityNode["operational"]["state"]): ActivityNode {
+	return { path, operational: { state } };
 }
 
 // Predicate
@@ -58,17 +58,9 @@ describe("hasLiveBackgroundWork", () => {
 		expect(hasLiveBackgroundWork([node(["a"], "idle"), node(["b"], "errored"), node(["c"], "dead")])).toBe(false);
 	});
 
-	it("immediate child waiting only on parent is parked on the root session", () => {
-		expect(hasLiveBackgroundWork([node(["worker"], "waiting", ["parent"])])).toBe(false);
-	});
-
-	it("immediate child waiting on a sibling is live", () => {
-		expect(hasLiveBackgroundWork([node(["worker"], "waiting", ["scout"])])).toBe(true);
-		expect(hasLiveBackgroundWork([node(["worker"], "waiting", ["parent", "scout"])])).toBe(true);
-	});
-
-	it("deep agent waiting on its parent is live — the parent is in-tree", () => {
-		expect(hasLiveBackgroundWork([node(["worker", "scout"], "waiting", ["parent"])])).toBe(true);
+	it("keeps a team alive while waiting for a board mention at any depth", () => {
+		expect(hasLiveBackgroundWork([node(["worker"], "waiting")])).toBe(true);
+		expect(hasLiveBackgroundWork([node(["worker", "scout"], "waiting")])).toBe(true);
 	});
 });
 
@@ -90,8 +82,8 @@ describe("subagents activity responder", () => {
 			kind: "child",
 			registry: {},
 			path: ["worker"] as AgentPath,
-			identity: { id: "worker", task: "work", channels: ["parent"] },
-			uplink: {} as MessagePort,
+			identity: { id: "worker", task: "work" },
+			uplink: {} as BoardPort,
 		};
 		await createSubagentsExtension(scope)(makePi(eventBus) as any);
 

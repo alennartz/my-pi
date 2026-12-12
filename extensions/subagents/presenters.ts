@@ -108,6 +108,7 @@ function presentMessage(input: SubagentMessageInput): readonly SubagentPresentat
 	try {
 		const message = asRecord(input);
 		if (!message || message.customType !== SUBAGENT_CUSTOM_TYPE) {return undefined;}
+		if (Array.isArray(asRecord(message.details)?.boardPosts)) {return undefined;}
 		const owner = ownerPath(message.ownerPath);
 		if (!owner) {return undefined;}
 		const ids = correlationIds(input);

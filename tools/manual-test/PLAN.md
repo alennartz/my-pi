@@ -18,28 +18,33 @@ and IS the test harness.
 
 ## Primary User Journeys
 
-### J1: Subagent lifecycle — spawn, message, teardown
+### J1: Subagent lifecycle — spawn, team board, teardown
 
-**What:** Spawn one or more child agents via the `subagent` tool (optionally
-selecting a `persona` — a discovered agent definition whose body becomes the
-child's preamble), exchange messages (fire-and-forget and expect-response),
-tear them down individually or in bulk via `teardown`. Verify XML completion
-reports surface in the parent's transcript with the documented shape.
+**What:** Spawn two children. Check that both assignments appear in sequence
+and that mentions inside task text wake nobody. Record a quiet post, then
+mention one child. Both should be able to read both posts; only the mentioned
+child gets a `<board_post>` notice. Have it mention `@parent` while the parent
+is awaiting results. Handle the interruption, collect final results, then
+tear down the children.
+
+For a nested team, verify the middle agent must choose `upstream` or
+`downstream` for reads and posts. While it waits with `board_wait({})`, mention
+it on one board. The other board should show no trace of the post.
 
 **Why:** Subagents are the foundation of every workflow phase that delegates
 work (architecting, impl-planning, implementing, code-review, autoflow).
 Breakage here breaks the entire pipeline.
 
-**Driver:** direct invocation of `subagent`, `send`, `teardown` tools by the
-parent pi agent. (See `tools/manual-test/README.md` → "direct tool driver".)
+**Driver:** [Direct tool driver](README.md#direct-tool-driver-no-separate-file).
+`persona-workspaces/run.mjs --only D1` also checks selective mentions.
 
 ### J2: Subagent resurrect — bring a torn-down agent back
 
-**What:** After teardown, pass the `session_id` surfaced in the teardown
-report to the `resurrect` tool. Verify the resurrected agent has access to
-its prior conversation, has its capability gates re-resolved from the active
-persona file (tools/skills) while its persisted model survives, and that the
-four documented error paths return the expected messages.
+**What:** After teardown, pass the `session_id` from the report as `sessionId`
+to `resurrect`. Check for a new assignment on the same team board. Verify
+that the agent retains its conversation, re-resolves its persona policy, and
+keeps its previous model unless a pin or explicit override wins. Check that an
+unknown session ID fails without publishing an assignment.
 
 **Why:** Recovery from premature teardown is the motivating feature of
 DR-aligned subagent persistence. If resurrection silently widens tool
@@ -49,18 +54,18 @@ capability-escalation bug.
 **Driver:** direct invocation of `subagent`/`teardown`/`resurrect` tools by
 the parent pi agent.
 
-### J3: Fork — clone parent into a sibling
+### J3: Fork — clone parent into a child
 
 **What:** Use the `fork` tool to clone the parent's session into a child
-that inherits full conversation context, runs an independent task, and
-reports back via `<agent_idle>`.
+that inherits full conversation context and runs an independent task. Verify
+its assignment appears on the team board and its final result reaches the
+parent via `await_agents` or an idle notice.
 
 **Why:** Fork is the divergent-exploration primitive used by skills that
 want a "fresh-eyes" review without losing the originating context.
 
-**Driver:** direct invocation of the `fork` tool. (Driver: TBD — not
-exercised this run; would need a live parent with substantive context to
-fork from. Fold into a future topic that genuinely uses fork.)
+**Driver:** direct invocation of `fork`, `board_read`, and `await_agents`
+from a parent with substantive conversation history.
 
 ### J4: Workflow pipeline phase
 

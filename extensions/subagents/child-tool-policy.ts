@@ -21,12 +21,14 @@ export function resolveChildToolPolicy(input: ChildToolPolicyInput): ChildToolPo
 	const seen = new Set<string>();
 
 	for (const tool of tools) {
-		if (tool === "ask_user" || seen.has(tool)) {continue;}
+		if (tool === "ask_user" || tool === "send" || tool === "respond" || seen.has(tool)) {continue;}
 		seen.add(tool);
 		allowedTools.push(tool);
 	}
 
-	if (!seen.has("respond")) {allowedTools.push("respond");}
+	for (const name of ["board_read", "board_post", "board_wait"]) {
+		if (!seen.has(name)) {allowedTools.push(name);}
+	}
 
 	return {
 		allowedTools,

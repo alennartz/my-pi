@@ -58,18 +58,16 @@ After selecting a shape, read its section in [PATTERNS.md](PATTERNS.md) before s
 
 ## 4. Design the group
 
-Start with the smallest topology. The parent is always available, so declare peer channels only for real lateral communication.
+One parent and its direct children share a team board. Assignments are visible to that team. Name the agents whose work depends on each other and specify what each must hand off.
 
 Leave `agents[].model` unset unless a deliberate model choice helps. Read [MODEL-SELECTION.md](MODEL-SELECTION.md) before choosing an explicit model or persona. A persona marked `invocation: explicit` is opt-in: use it only when the user explicitly requests its narrow specialty or audit, never for a generic review. Read [ADVANCED.md](ADVANCED.md) before setting `cwd`, retaining agents across turns, tearing down or resurrecting them, or letting a child spawn descendants.
 
-**Complete when:** the pattern, channels, model choices, cwd choices, and lifecycle plan are explicit.
+**Complete when:** the pattern, handoffs, model choices, cwd choices, and lifecycle plan are explicit.
 
-## 5. Coordinate without cycles
+## 5. Coordinate and collect results
 
-Fire-and-forget messaging is the default. Use a blocking send only when the sender cannot continue without the reply. Keep blocking dependencies acyclic. An agent completes by returning its final response and going idle; do not send a duplicate completion report.
+Read [COORDINATION.md](COORDINATION.md) before posting or waiting. Use board mentions for questions and handoffs. Collect final results through idle notices or `await_agents`.
 
-Before adding peer channels, using a blocking send, waiting for completion, or interpreting idle notifications, read [COORDINATION.md](COORDINATION.md).
-
-**Complete when:** every result is collected without a blocking cycle and the parent can synthesize the deliverables.
+**Complete when:** the parent has every result needed for synthesis.
 
 For reusable agent definitions, read [specialist-design](../specialist-design/SKILL.md).

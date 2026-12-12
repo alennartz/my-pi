@@ -2,17 +2,6 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type * as CryptoModule from "node:crypto";
-
-const randomness = vi.hoisted(() => ({
-	nextId: 0,
-	randomUUID: vi.fn(() => `00000000-0000-4000-8000-${String(++randomness.nextId).padStart(12, "0")}`),
-}));
-
-vi.mock("node:crypto", async (importOriginal) => ({
-	...await importOriginal<typeof CryptoModule>(),
-	randomUUID: randomness.randomUUID,
-}));
 
 const managed = vi.hoisted(() => {
 	let sequence = 0;
@@ -28,7 +17,10 @@ const managed = vi.hoisted(() => {
 		const session: any = {
 			sessionId,
 			sessionFile,
-			sessionManager: { getCwd: () => config.target.cwd ?? "/restored-cwd" },
+			sessionManager: { getCwd: () => config.target.cwd ?? "/restored-cwd", getEntries: () => [] },
+			getSessionStats: () => ({
+				tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, cost: 0, assistantMessages: 0,
+			}),
 		};
 		const child: any = {
 			runtime: { session },
@@ -83,26 +75,17 @@ vi.mock("./broker.js", () => ({
 import { createSubagentsExtension } from './scoped-extension.js';
 import type { SubagentScope } from './scoped-extension.js';
 import { SUBAGENT_PROVIDER_REQUEST, SUBAGENT_PROVIDER_RESPONSE } from "@pimote/sdk/subagents";
-import type { SubagentRuntimeRef, SubagentTopologyEvent } from "@pimote/sdk/subagents";
-import { serializeAgentMessage } from "./messages.js";
-import { SubagentControlPort } from "./control-port.js";
-import { RunningToolProgress } from "./tool-progress.js";
-import type { SubagentTreeServices } from "./tree-services.js";
+import type { SubagentBoardEvent, SubagentBoards, SubagentRuntimeRef, SubagentTopologyEvent } from "@pimote/sdk/subagents";
 // vi.spyOn replaces a method on the module namespace object.
 // oxlint-disable-next-line import/no-namespace
 import * as agentDiscovery from "./agents.js";
 import type { AgentPath } from "./agent-path.js";
 import { appendAgentAdded, ensurePersistence } from "./persistence.js";
 import { AgentSessionRegistry } from "./agent-session-registry.js";
-import type { AgentNodeSnapshot, RegistryEvent } from "./agent-session-registry.js";
-import type { MessagePort, RoutedMessage, SendReceipt } from "./message-router.js";
+import type { BoardPort, BoardPost } from "./team-board.js";
 import type { JsonValue } from "@earendil-works/pi-ai";
 
 const key = (agentPath: AgentPath): string => JSON.stringify(agentPath);
-
-function makeServices(): SubagentTreeServices {
-	return { control: new SubagentControlPort(), toolProgress: new RunningToolProgress(), trackRestore: vi.fn(), publishTurnStart: async () => undefined, publishTurnEnd: async () => undefined };
-}
 
 async function tick(): Promise<void> {
 	await new Promise<void>((resolve) => {
@@ -110,218 +93,17 @@ async function tick(): Promise<void> {
 	});
 }
 
-/** Minimal live-registry fixture for recursive manager integration. */
-function makeRegistryFake(ownerPath: AgentPath = [], services: SubagentTreeServices = makeServices()): AgentSessionRegistry {
-	const nodes = new Map<string, any>();
-	const listeners = new Set<(event: RegistryEvent) => void>();
-	const livePaths = new Set<string>([key([])]);
-	const publish = (event: RegistryEvent) => {
-		for (const listener of listeners) {listener(event);}
-	};
-	const rootSnapshot: AgentNodeSnapshot = {
-		path: [],
-		parentPath: null,
-		localId: null,
-		ownership: "external",
-		incarnation: "root",
-		sessionId: "root-session",
-		cwd: "/repo",
-		channels: [],
-		operational: {
-			state: "idle",
-			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 },
-			lastTurnInput: 0,
-			hasSubgroup: false,
-			pendingCorrelations: [],
-			waitingFor: [],
-		},
-	};
-	nodes.set(key([]), { snapshot: rootSnapshot });
-	const seedPath = (agentPath: AgentPath) => {
-		for (let length = 1; length <= agentPath.length; length++) {
-			const pathAtDepth = agentPath.slice(0, length);
-			if (nodes.has(key(pathAtDepth))) {continue;}
-			const snapshot: AgentNodeSnapshot = {
-				path: pathAtDepth,
-				parentPath: pathAtDepth.slice(0, -1),
-				localId: pathAtDepth.at(-1) ?? null,
-				ownership: "registry",
-				incarnation: `seed-${pathAtDepth.join("-")}`,
-				sessionId: `seed-${pathAtDepth.join("-")}`,
-				cwd: "/repo",
-				channels: ["parent"],
-				operational: {
-					state: "idle",
-					usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 },
-					lastTurnInput: 0,
-					hasSubgroup: false,
-					pendingCorrelations: [],
-					waitingFor: [],
-				},
-			};
-			nodes.set(key(pathAtDepth), {
-				snapshot,
-				session: { dispose: vi.fn(async () => {}) },
-			});
-			livePaths.add(key(pathAtDepth));
-		}
-	};
-	seedPath(ownerPath);
-
-	const registry: any = {
-		get: vi.fn((agentPath: AgentPath) => nodes.get(key(agentPath))),
-		getSnapshot: vi.fn((agentPath: AgentPath) => nodes.get(key(agentPath))?.snapshot),
-		waitForLiveNode: async (agentPath: AgentPath) => livePaths.has(key(agentPath)),
-		listChildren: vi.fn((parentPath: AgentPath) => nodes.values()
-			.filter((node) => node.snapshot.parentPath !== null && key(node.snapshot.parentPath) === key(parentPath))
-			.map((node) => node.snapshot)
-			.toArray()),
-		listDescendants: vi.fn((parentPath: AgentPath) => nodes.values()
-			.filter((node) => node.snapshot.path.length > parentPath.length
-				&& parentPath.every((segment: string, index: number) => segment === node.snapshot.path[index]))
-			.map((node) => node.snapshot)
-			.toArray()),
-		createChildren: vi.fn(async (parentPath: AgentPath, requests: any[]) => {
-			if (!livePaths.has(key(parentPath))) {
-				throw new Error(`Unknown parent path: ${key(parentPath)}`);
-			}
-			const requestedPaths = new Set<string>();
-			for (const request of requests) {
-				const childPath = [...parentPath, request.localId];
-				const childKey = key(childPath);
-				if (request.localId === "parent" || nodes.has(childKey) || requestedPaths.has(childKey)) {
-					throw new Error(`Duplicate or reserved child path: ${childKey}`);
-				}
-				requestedPaths.add(childKey);
-			}
-
-			const createdNodes: any[] = [];
-			for (const request of requests) {
-				const childPath = [...parentPath, request.localId];
-				// oxlint-disable-next-line prefer-const
-				let node: any;
-				const childHooks = {
-					onEvent: (event: any) => request.hooks.onEvent(event),
-					onDiagnostic: (message: string, type?: "info" | "warning" | "error") => request.hooks.onDiagnostic(message, type),
-					onSessionChanged: (metadata: any) => {
-						if (node) {
-							const previous = node.snapshot;
-							node.snapshot = { ...previous, ...metadata };
-							publish({ type: "node_updated", previous, node: node.snapshot });
-						}
-						request.hooks.onSessionChanged(metadata);
-					},
-					onShutdownRequested: () => request.hooks.onShutdownRequested(),
-				};
-				const config = {
-					...request.session,
-					path: childPath,
-					scope: {
-						kind: "child",
-						registry,
-						path: childPath,
-						identity: {
-							id: request.localId,
-							task: request.task,
-							channels: request.channels,
-						},
-						uplink: request.session.uplink,
-						services,
-					},
-				};
-				const session = await managed.createManagedChildSession(config, { agentDir: "/agent" }, childHooks);
-				const target = request.session.target;
-				const snapshot: AgentNodeSnapshot = {
-					path: childPath,
-					parentPath: [...parentPath],
-					localId: request.localId,
-					ownership: "registry",
-					incarnation: `incarnation-${request.localId}-${session.sessionId}`,
-					sessionId: session.sessionId,
-					sessionFile: session.sessionFile,
-					cwd: target.kind === "new" || target.kind === "fork" ? target.cwd : "/restored-cwd",
-					task: request.task,
-					agentDef: request.agentDef,
-					channels: request.channels,
-					operational: request.initialOperational,
-				};
-				node = { snapshot, session };
-				nodes.set(key(childPath), node);
-				livePaths.add(key(childPath));
-				createdNodes.push(node);
-				publish({ type: "node_added", node: snapshot });
-			}
-			return createdNodes;
-		}),
-		updateOperational: vi.fn((agentPath: AgentPath, operational: any) => {
-			const node = nodes.get(key(agentPath));
-			if (!node) {return;}
-			const previous = node.snapshot;
-			node.snapshot = { ...previous, operational };
-			publish({ type: "node_updated", previous, node: node.snapshot });
-		}),
-		remove: vi.fn(async (agentPath: AgentPath) => {
-			for (const [nodeKey, node] of nodes) {
-				if (node.snapshot.ownership === "registry" && (nodeKey === key(agentPath) || nodeKey.startsWith(`${key(agentPath).slice(0, -1)},`))) {
-					await node.session.dispose();
-					nodes.delete(nodeKey);
-					livePaths.delete(nodeKey);
-					publish({ type: "node_removed", node: node.snapshot });
-				}
-			}
-		}),
-		subscribe: vi.fn((listener: (event: RegistryEvent) => void) => {
-			listeners.add(listener);
-			return () => listeners.delete(listener);
-		}),
-		dispose: vi.fn(async () => {
-			for (const node of nodes.values()) {
-				if (node.snapshot.ownership === "registry") {await node.session.dispose();}
-			}
-			nodes.clear();
-			nodes.set(key([]), { snapshot: rootSnapshot });
-			livePaths.clear();
-			livePaths.add(key([]));
-		}),
-	};
-	return registry;
-}
-
-const registry = makeRegistryFake();
-
 type RegisteredTool = {
 	name: string;
 	execute: (toolCallId: string, params: any, signal: AbortSignal | undefined, onUpdate: ((update: any) => void) | undefined, ctx: any) => Promise<any>;
 };
-
-function makePort(id: string): MessagePort & { emit(message: RoutedMessage): void; listeners: Set<(message: RoutedMessage) => void> } {
-	const listeners = new Set<(message: RoutedMessage) => void>();
-	const port = {
-		id,
-		send: vi.fn(async (): Promise<SendReceipt> => ({})),
-		respond: vi.fn(async () => {}),
-		responseProgress: vi.fn(),
-		reject: vi.fn(async () => {}),
-		detach: vi.fn(),
-		cancel: vi.fn(),
-		subscribe: vi.fn((listener: (message: RoutedMessage) => void) => {
-			listeners.add(listener);
-			return () => listeners.delete(listener);
-		}),
-		emit(message: RoutedMessage) {
-			for (const listener of listeners) {listener(message);}
-		},
-		listeners,
-	};
-	return port;
-}
 
 function makePi(options: { activeTools?: string[] } = {}) {
 	const tools = new Map<string, RegisteredTool>();
 	const handlers = new Map<string, (...args: any[]) => any>();
 	const commands = new Map<string, any>();
 	const activeTools = options.activeTools ?? [
-		"list_models", "subagent", "fork", "send", "respond", "check_status",
+		"list_models", "subagent", "fork", "board_read", "board_post", "board_wait", "check_status",
 		"teardown", "resurrect", "await_agents", "interrupt",
 	];
 	const pi = {
@@ -415,7 +197,6 @@ let tmpRoot: string | undefined;
 
 beforeEach(() => {
 	committedEntries.length = 0;
-	randomness.nextId = 0;
 	managed.reset();
 	tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "scoped-subagents-test-"));
 });
@@ -464,161 +245,124 @@ describe("child-scoped extension routing", () => {
 		}
 	});
 
-	it("routes child sends and responses through its explicit uplink, not process globals", async () => {
-		const uplink = makePort("child");
-		const scope: SubagentScope = {
-			kind: "child",
-			registry,
-			path: ["child"],
-			identity: {
-				id: "child",
-				task: "work",
-				channels: ["parent"],
-			},
-			uplink,
-			services: makeServices(),
-		};
-		const { pi, tools, handlers } = makePi();
-		await createSubagentsExtension(scope)(pi as any);
-		const ctx = makeContext(path.join(tmpRoot!, "parent.jsonl"));
-		await startSession(handlers, ctx);
-
-		await execute(tools, "send", { to: "parent", message: "hello", expectResponse: false }, ctx);
-		expect(uplink.send).toHaveBeenCalledWith(expect.objectContaining({
-			to: "parent",
-			message: "hello",
-			expectResponse: false,
-		}));
-
-		uplink.emit({
-			from: "parent",
-			message: "please answer",
-			correlationId: "corr-parent",
-			responseExpected: true,
+	it("posts through the child's uplink and reads the same ordered history from both sides", async () => {
+		const root = await rootSession();
+		const child = await childSession(root.worker);
+		for (const { tools } of [root, child]) {
+			expect(tools.has("send")).toBe(false);
+			expect(tools.has("respond")).toBe(false);
+		}
+		const posted = await execute(child.tools, "board_post", { message: "build is green" }, child.ctx);
+		expect(posted.structuredContent).toMatchObject({
+			board: "upstream",
+			post: { sequence: 2, kind: "post", author: "worker", message: "build is green", mentions: [] },
 		});
-		await execute(tools, "respond", { correlationId: "corr-parent", message: "answer" }, ctx);
-		expect(uplink.respond).toHaveBeenCalledWith("corr-parent", "answer");
-		await expect(execute(tools, "respond", { correlationId: "corr-missing", message: "answer" }, ctx))
-			.rejects.toThrow(/origin|route|recorded/i);
-		expect(uplink.respond).not.toHaveBeenCalledWith("corr-missing", "answer");
-		expect(pi.sendMessage).toHaveBeenCalledWith(
-			expect.objectContaining({
-				content: expect.stringContaining("<agent_message"),
-			}),
-			{ triggerTurn: true },
-		);
+		expect(JSON.parse(posted.content[0].text)).toEqual(posted.structuredContent);
+		const read = await execute(root.tools, "board_read", {}, root.ctx);
+		expect(read.structuredContent).toMatchObject({
+			board: "downstream",
+			members: ["parent", "worker"],
+			latest: 2,
+			posts: [
+				{ sequence: 1, kind: "assignment", author: "parent", message: expect.stringContaining("inspect"), mentions: ["worker"] },
+				posted.structuredContent.post,
+			],
+		});
+		expect(JSON.parse(read.content[0].text)).toEqual(read.structuredContent);
+		const upstream = await execute(child.tools, "board_read", {}, child.ctx);
+		expect(upstream.structuredContent.posts).toEqual(read.structuredContent.posts);
+		expect(subagentNotices(root.pi)).toEqual([]);
+		expect(subagentNotices(child.pi)).toEqual([]);
+		await expect(execute(root.tools, "board_read", { board: "upstream" }, root.ctx)).rejects.toThrow(/upstream/i);
 	});
 
-	it("records the sibling a child's uplink send reached as the card's target", async () => {
-		const uplink = makePort("worker");
-		const scope: SubagentScope = {
-			kind: "child",
-			registry,
-			path: ["worker"],
-			identity: { id: "worker", task: "work", channels: ["scout", "parent"] },
-			uplink,
-			services: makeServices(),
-		};
-		const { pi, tools, handlers } = makePi();
-		await createSubagentsExtension(scope)(pi as any);
-		const ctx = makeContext(path.join(tmpRoot!, "parent.jsonl"));
-		await startSession(handlers, ctx);
-
-		const result = await execute(tools, "send", { to: "scout", message: "hello", expectResponse: false }, ctx);
-		expect(result.details.subagent.data.parameters).toEqual({ to: "scout", target: ["scout"], message: "hello", expectResponse: false });
+	it("makes assignments public without interpreting mentions in the task or starting extra turns", async () => {
+		const root = await rootSession();
+		const worker = await childSession(root.worker);
+		const task = "Review @all, @worker and @parent syntax";
+		await execute(root.tools, "subagent", { agents: [{ id: "peer", task }] }, root.ctx);
+		const peer = await childSession(managed.created[1]);
+		const page = await execute(worker.tools, "board_read", { limit: 1 }, worker.ctx);
+		expect(page.structuredContent).toMatchObject({
+			members: ["parent", "worker", "peer"],
+			latest: 2,
+			posts: [{ kind: "assignment", message: expect.stringContaining(task), mentions: ["peer"] }],
+			truncated: true,
+			nextBefore: 2,
+		});
+		const older = await execute(peer.tools, "board_read", { before: page.structuredContent.nextBefore }, peer.ctx);
+		expect(older.structuredContent).toMatchObject({ latest: 2, posts: [{ sequence: 1, mentions: ["worker"] }], truncated: false });
+		expect(subagentNotices(root.pi)).toEqual([]);
+		expect(subagentNotices(worker.pi)).toEqual([]);
+		expect(subagentNotices(peer.pi)).toEqual([]);
 	});
 
-	it("starts a turn when an idle child receives a routed message", async () => {
-		const uplink = makePort("child");
-		const { pi, handlers } = makePi();
-		await createSubagentsExtension({
-			kind: "child",
-			registry,
-			path: ["child"],
-			identity: { id: "child", task: "work", channels: ["parent"] },
-			uplink,
-			services: makeServices(),
-		})(pi as any);
-		const ctx = makeContext(path.join(tmpRoot!, "parent.jsonl"));
-		await startSession(handlers, ctx);
-
-		uplink.emit({ from: "parent", message: "continue", responseExpected: false });
+	it("wakes only the mentioned peer while making the post readable to the whole team", async () => {
+		const root = await rootSession();
+		const worker = await childSession(root.worker);
+		await execute(root.tools, "subagent", { agents: [{ id: "peer", task: "check" }] }, root.ctx);
+		const peer = await childSession(managed.created[1]);
+		const message = "@peer please check the tests";
+		const posted = await execute(worker.tools, "board_post", { message }, worker.ctx);
 		await tick();
+		expect(posted.structuredContent.post.mentions).toEqual(["peer"]);
+		expect(subagentNotices(peer.pi)).toEqual([[expect.objectContaining({
+			content: expect.stringContaining('<board_post board="upstream" from="worker" sequence="3">'),
+		}), { triggerTurn: true }]]);
+		expect(subagentNotices(worker.pi)).toEqual([]);
+		expect(subagentNotices(root.pi)).toEqual([]);
+		const page = await execute(root.tools, "board_read", {}, root.ctx);
+		expect(page.structuredContent.posts.at(-1)).toEqual(posted.structuredContent.post);
 
-		expect(pi.sendMessage).toHaveBeenCalledWith(
-			expect.objectContaining({
-				customType: "subagents",
-				content: expect.stringContaining("continue"),
-				display: true,
-				details: expect.objectContaining({ subagent: [expect.objectContaining({
-					kind: "message_received",
-					data: expect.objectContaining({ parameters: { from: [], message: "continue", expectResponse: false } }),
-				})] }),
-			}),
-			{ triggerTurn: true },
-		);
+		const reply = await execute(peer.tools, "board_post", { message: "@all @parent checks passed" }, peer.ctx);
+		await tick();
+		expect(reply.structuredContent.post.mentions).toEqual(["parent", "worker"]);
+		expect(noticesContaining(root.pi, "checks passed")).toHaveLength(1);
+		expect(noticesContaining(worker.pi, "checks passed")).toHaveLength(1);
+		expect(noticesContaining(peer.pi, "checks passed")).toEqual([]);
 	});
 
-	it("keeps child notifications local after session shutdown and renders the scoped model catalog", async () => {
-		const uplink = makePort("child");
-		const { pi, tools, handlers } = makePi();
-		await createSubagentsExtension({
-			kind: "child",
-			registry,
-			path: ["child"],
-			identity: {
-				id: "child",
-				task: "work",
-				channels: ["parent"],
-			},
-			uplink,
-			services: makeServices(),
-		})(pi as any);
-		const ctx = makeContext(path.join(tmpRoot!, "parent.jsonl"));
-		await startSession(handlers, ctx);
+	it("never wakes the team for a literal, an email or a cross-team address", async () => {
+		const root = await rootSession();
+		const worker = await childSession(root.worker);
+		const literal = await execute(root.tools, "board_post", {
+			message: String.raw`Contact review@worker about \@all and \@worker.`,
+		}, root.ctx);
+		expect(literal.structuredContent.post.mentions).toEqual([]);
+		await expect(execute(root.tools, "board_post", { message: "@all @worker/child wait" }, root.ctx))
+			.rejects.toThrow(/worker\/child/);
+		await tick();
+		expect(subagentNotices(worker.pi)).toEqual([]);
+	});
 
+	it("detaches the child's listener on session shutdown and renders the scoped model catalog", async () => {
+		const root = await rootSession();
+		const { pi, tools, handlers, ctx } = await childSession(root.worker);
 		const models = await execute(tools, "list_models", {}, ctx);
 		expect(models.content[0].text).toContain("provider/model");
 		expect(models.content[0].text).toContain("200000");
 		expect(models.content[0].text).toContain("1.00");
 
 		await handlers.get("session_shutdown")?.({}, ctx);
-		await expect(execute(tools, "send", { to: "parent", message: "too late", expectResponse: false }, ctx))
+		await expect(execute(tools, "board_post", { message: "@parent too late" }, ctx))
 			.rejects.toThrow(/shutting down/i);
-		uplink.emit({ from: "parent", message: "after shutdown", responseExpected: false });
+		await execute(root.tools, "board_post", { message: "@worker after shutdown" }, root.ctx);
 		await tick();
-		expect(pi.sendMessage).not.toHaveBeenCalledWith(
-			expect.objectContaining({
-				content: expect.stringContaining("after shutdown"),
-			}),
-			{ triggerTurn: true },
-		);
+		expect(subagentNotices(pi)).toEqual([]);
 	});
 
 	it("uses the supplied child registry and path when recursively spawning a grandchild", async () => {
-		const childRegistry = makeRegistryFake(["researcher", "worker"]);
-		const parentUplink = makePort("worker-uplink");
-		const parentSessionFile = path.join(tmpRoot!, "worker.jsonl");
-		fs.writeFileSync(parentSessionFile, "");
-		const { pi, tools, handlers } = makePi();
-		await createSubagentsExtension({
-			kind: "child",
-			registry: childRegistry,
-			path: ["researcher", "worker"],
-			identity: { id: "worker", task: "delegate", channels: ["parent"] },
-			uplink: parentUplink,
-			services: makeServices(),
-		})(pi as any);
-		const ctx = makeContext(parentSessionFile);
-		await startSession(handlers, ctx);
+		const root = await rootSession();
+		const worker = await childSession(root.worker);
+		await execute(worker.tools, "subagent", { agents: [{ id: "researcher", task: "delegate" }] }, worker.ctx);
+		const researcher = await childSession(managed.created[1]);
+		const childRegistry: AgentSessionRegistry = root.worker.config.scope.registry;
+		const createChildren = vi.spyOn(childRegistry, "createChildren");
+		await execute(researcher.tools, "subagent", { agents: [{ id: "scout", task: "inspect" }] }, researcher.ctx);
 
-		await execute(tools, "subagent", {
-			agents: [{ id: "scout", task: "inspect", channels: [] }],
-		}, ctx);
-
-		const grandchildPath = ["researcher", "worker", "scout"];
-		expect((childRegistry.createChildren as any)).toHaveBeenCalledWith(
-			["researcher", "worker"],
+		const grandchildPath = ["worker", "researcher", "scout"];
+		expect(createChildren).toHaveBeenCalledWith(
+			["worker", "researcher"],
 			[expect.objectContaining({
 				localId: "scout",
 				task: "inspect",
@@ -630,8 +374,9 @@ describe("child-scoped extension routing", () => {
 				}),
 			})],
 		);
-		expect(managed.createManagedChildSession).toHaveBeenCalledTimes(1);
-		expect(managed.created[0].config).toMatchObject({
+		expect(managed.createManagedChildSession).toHaveBeenCalledTimes(3);
+		const scout = managed.created[2];
+		expect(scout.config).toMatchObject({
 			path: grandchildPath,
 			scope: {
 				registry: childRegistry,
@@ -641,86 +386,70 @@ describe("child-scoped extension routing", () => {
 		});
 		expect(childRegistry.getSnapshot(grandchildPath)).toMatchObject({
 			path: grandchildPath,
-			parentPath: ["researcher", "worker"],
+			parentPath: ["worker", "researcher"],
 			localId: "scout",
 		});
-		expect(childRegistry.listChildren(["researcher", "worker"])).toEqual([
+		expect(childRegistry.listChildren(["worker", "researcher"])).toEqual([
 			expect.objectContaining({ path: grandchildPath }),
 		]);
-		const recursiveRequest = (childRegistry.createChildren as any).mock.calls[0][1][0];
+		const recursiveRequest = createChildren.mock.calls[0][1][0];
 		const managerSessionChanged = vi.spyOn(recursiveRequest.hooks, "onSessionChanged");
 		const replacement = {
 			sessionId: "replacement-scout",
 			sessionFile: "/sessions/replacement-scout.jsonl",
 			cwd: "/replacement-project",
 		};
-		managed.created[0].hooks.onSessionChanged(replacement);
+		scout.hooks.onSessionChanged(replacement);
 		expect(managerSessionChanged).toHaveBeenCalledWith(replacement);
 		expect(childRegistry.getSnapshot(grandchildPath)).toMatchObject(replacement);
-		expect(managed.created[0].config.scope.uplink).not.toBe(parentUplink);
+		expect(scout.config.scope.uplink).not.toBe(researcher.uplink);
 	});
 
-	it("responds through the exact local origin when a correlation collides with the uplink", async () => {
-		const childRegistry = makeRegistryFake(["researcher", "worker"]);
-		const parentUplink = makePort("worker-uplink");
-		const parentSessionFile = path.join(tmpRoot!, "worker.jsonl");
-		fs.writeFileSync(parentSessionFile, "");
-		const { pi, tools, handlers } = makePi();
-		await createSubagentsExtension({
-			kind: "child",
-			registry: childRegistry,
-			path: ["researcher", "worker"],
-			identity: { id: "worker", task: "delegate", channels: ["parent"] },
-			uplink: parentUplink,
-			services: makeServices(),
-		})(pi as any);
-		const ctx = makeContext(parentSessionFile);
-		await startSession(handlers, ctx);
-		await execute(tools, "subagent", { agents: [{ id: "scout", task: "ask", channels: [] }] }, ctx);
+	it("requires a board at the middle tier and keeps same-named peers on different teams isolated", async () => {
+		const root = await rootSession();
+		const worker = await childSession(root.worker);
+		await execute(root.tools, "subagent", { agents: [{ id: "peer", task: "outer task" }] }, root.ctx);
+		const outerPeer = await childSession(managed.created[1]);
+		await execute(worker.tools, "subagent", { agents: [{ id: "peer", task: "inner task" }] }, worker.ctx);
+		const innerPeer = await childSession(managed.created[2]);
 
-		const localPort: MessagePort = managed.created[0].config.scope.uplink;
-		const pending = await localPort.send({
-			to: "parent",
-			message: "local question",
-			expectResponse: true,
-			correlationId: "corr-collision",
-		});
-		parentUplink.emit({
-			from: "parent",
-			message: "uplink collision",
-			responseExpected: true,
-			correlationId: "corr-collision",
-		});
-		await execute(tools, "respond", { correlationId: "corr-collision", message: "local answer" }, ctx);
+		await expect(execute(worker.tools, "board_read", {}, worker.ctx)).rejects.toThrow(/upstream|downstream/i);
+		await expect(execute(worker.tools, "board_post", { message: "@all ambiguous" }, worker.ctx))
+			.rejects.toThrow(/upstream|downstream/i);
+		await execute(worker.tools, "board_post", { board: "upstream", message: "@peer outer note" }, worker.ctx);
+		await execute(worker.tools, "board_post", { board: "downstream", message: "@all inner note" }, worker.ctx);
+		await execute(innerPeer.tools, "board_post", { message: "@parent inner reply" }, innerPeer.ctx);
+		await tick();
 
-		await expect(pending.response).resolves.toEqual({ type: "response", message: "local answer" });
-		expect(parentUplink.reject).toHaveBeenCalledWith("corr-collision", expect.stringContaining("already pending"));
-		expect(parentUplink.respond).not.toHaveBeenCalled();
+		expect(subagentNotices(outerPeer.pi)).toHaveLength(1);
+		expect(noticesContaining(outerPeer.pi, "@peer outer note")).toHaveLength(1);
+		expect(subagentNotices(innerPeer.pi)).toHaveLength(1);
+		expect(noticesContaining(innerPeer.pi, "@all inner note")).toHaveLength(1);
+		expect(subagentNotices(worker.pi)).toEqual([[expect.objectContaining({
+			content: expect.stringContaining('<board_post board="downstream" from="peer" sequence="3">'),
+		}), { triggerTurn: true }]]);
+		expect(subagentNotices(root.pi)).toEqual([]);
+		const upper = await execute(worker.tools, "board_read", { board: "upstream" }, worker.ctx);
+		const lower = await execute(worker.tools, "board_read", { board: "downstream" }, worker.ctx);
+		expect(upper.structuredContent).toMatchObject({
+			members: ["parent", "worker", "peer"],
+			posts: [{ kind: "assignment" }, { message: expect.stringContaining("outer task") }, { author: "worker", message: "@peer outer note" }],
+		});
+		expect(lower.structuredContent).toMatchObject({
+			members: ["parent", "peer"],
+			posts: [{ message: expect.stringContaining("inner task") }, { author: "parent", message: "@all inner note" }, { author: "peer", message: "@parent inner reply" }],
+		});
 	});
 
 	it("uses explicit child scope rather than a conflicting process-wide parent link", async () => {
 		const previous = process.env.PI_PARENT_LINK;
 		process.env.PI_PARENT_LINK = JSON.stringify({ id: "wrong-child", brokerSocket: "/tmp/stale.sock" });
 		try {
-			const uplink = makePort("explicit-child");
-			const { pi, tools, handlers } = makePi();
-			await createSubagentsExtension({
-				kind: "child",
-				registry,
-				path: ["explicit-child"],
-				identity: { id: "explicit-child", task: "work", channels: ["parent"] },
-				uplink,
-				services: makeServices(),
-			})(pi as any);
-			const ctx = makeContext(path.join(tmpRoot!, "parent.jsonl"));
-			await startSession(handlers, ctx);
-
-			await execute(tools, "send", { to: "parent", message: "scope wins", expectResponse: false }, ctx);
-			expect(uplink.send).toHaveBeenCalledWith(expect.objectContaining({
-				to: "parent",
-				message: "scope wins",
-				expectResponse: false,
-			}));
+			const root = await rootSession();
+			const child = await childSession(root.worker);
+			await execute(child.tools, "board_post", { message: "@parent scope wins" }, child.ctx);
+			await tick();
+			expect(noticesContaining(root.pi, "scope wins")).toHaveLength(1);
 		} finally {
 			if (previous === undefined) {delete process.env.PI_PARENT_LINK;}
 			else {process.env.PI_PARENT_LINK = previous;}
@@ -728,24 +457,13 @@ describe("child-scoped extension routing", () => {
 	});
 
 	it("parks notifications without a turn when the run was aborted", async () => {
-		const uplink = makePort("child");
-		const scope: SubagentScope = {
-			kind: "child",
-			registry,
-			path: ["child"],
-			identity: { id: "child", task: "work", channels: ["parent"] },
-			uplink,
-			services: makeServices(),
-		};
-		const { pi, handlers } = makePi();
-		await createSubagentsExtension(scope)(pi as any);
-		const ctx = makeContext(path.join(tmpRoot!, "parent.jsonl"));
-		await startSession(handlers, ctx);
+		const root = await rootSession();
+		const { pi, handlers, ctx } = await childSession(root.worker);
 		const aborting = { ...ctx, signal: { aborted: true } };
 
 		await handlers.get("agent_start")?.({ type: "agent_start" }, ctx);
 		await handlers.get("tool_execution_start")?.({ toolCallId: "t1", toolName: "bash" }, ctx);
-		uplink.emit({ from: "parent", message: "stop that", responseExpected: false });
+		await execute(root.tools, "board_post", { message: "@worker stop that" }, root.ctx);
 		await tick();
 		expect(pi.sendMessage).not.toHaveBeenCalled();
 		expect(handlers.get("turn_end")?.({ type: "turn_end", outcome: "aborted" }, aborting)).toBeUndefined();
@@ -766,23 +484,12 @@ describe("child-scoped extension routing", () => {
 	});
 
 	it("still wakes the agent with queued notifications after a normal run ends", async () => {
-		const uplink = makePort("child");
-		const scope: SubagentScope = {
-			kind: "child",
-			registry,
-			path: ["child"],
-			identity: { id: "child", task: "work", channels: ["parent"] },
-			uplink,
-			services: makeServices(),
-		};
-		const { pi, handlers } = makePi();
-		await createSubagentsExtension(scope)(pi as any);
-		const ctx = makeContext(path.join(tmpRoot!, "parent.jsonl"));
-		await startSession(handlers, ctx);
+		const root = await rootSession();
+		const { pi, handlers, ctx } = await childSession(root.worker);
 
 		await handlers.get("agent_start")?.({ type: "agent_start" }, ctx);
 		await handlers.get("tool_execution_start")?.({ toolCallId: "t1", toolName: "bash" }, ctx);
-		uplink.emit({ from: "parent", message: "more work", responseExpected: false });
+		await execute(root.tools, "board_post", { message: "@worker more work" }, root.ctx);
 		await handlers.get("agent_end")?.({
 			type: "agent_end",
 			willRetry: false,
@@ -792,42 +499,6 @@ describe("child-scoped extension routing", () => {
 
 		expect(pi.sendMessage).toHaveBeenCalledWith(
 			expect.objectContaining({ content: expect.stringContaining("more work") }),
-			{ triggerTurn: true },
-		);
-	});
-
-	it("keeps uplink listeners and mutable child scope state isolated", async () => {
-		const firstUplink = makePort("first");
-		const secondUplink = makePort("second");
-		const first = makePi();
-		const second = makePi();
-		const firstScope: SubagentScope = {
-			kind: "child", registry, path: ["first"],
-			identity: { id: "first", task: "one", channels: ["parent"] }, uplink: firstUplink, services: makeServices(),
-		};
-		const secondScope: SubagentScope = {
-			kind: "child", registry, path: ["second"],
-			identity: { id: "second", task: "two", channels: ["parent"] }, uplink: secondUplink, services: makeServices(),
-		};
-		await createSubagentsExtension(firstScope)(first.pi as any);
-		await createSubagentsExtension(secondScope)(second.pi as any);
-		const ctx = makeContext(path.join(tmpRoot!, "parent.jsonl"));
-		await startSession(first.handlers, ctx);
-		await startSession(second.handlers, ctx);
-
-		await execute(first.tools, "send", { to: "parent", message: "from first", expectResponse: false }, ctx);
-		await execute(second.tools, "send", { to: "parent", message: "from second", expectResponse: false }, ctx);
-		firstUplink.emit({ from: "parent", message: "only first", responseExpected: false });
-		await tick();
-
-		expect(firstUplink.send).toHaveBeenCalledTimes(1);
-		expect(secondUplink.send).toHaveBeenCalledTimes(1);
-		expect(first.pi.sendMessage).toHaveBeenCalledWith(
-			expect.objectContaining({ content: expect.stringContaining("only first") }),
-			{ triggerTurn: true },
-		);
-		expect(second.pi.sendMessage).not.toHaveBeenCalledWith(
-			expect.objectContaining({ content: expect.stringContaining("only first") }),
 			{ triggerTurn: true },
 		);
 	});
@@ -869,13 +540,23 @@ async function rootSession() {
 	await createSubagentsExtension({ kind: "root" })(root.pi as any);
 	const ctx = makeContext(sessionFile);
 	await startSession(root.handlers, ctx);
-	await execute(root.tools, "subagent", { agents: [{ id: "worker", task: "inspect", channels: [] }] }, ctx);
+	await execute(root.tools, "subagent", { agents: [{ id: "worker", task: "inspect" }] }, ctx);
 	const provider = bus.responses.at(-1)?.provider;
 	const ref = (localId: string): SubagentRuntimeRef => {
 		const node = provider.snapshot().nodes.find((candidate: any) => key(candidate.path) === key([localId]));
 		return { path: node.path, incarnation: node.incarnation };
 	};
 	return { ...root, ctx, bus, provider, ref, worker: managed.created[0] };
+}
+
+async function childSession(entry: (typeof managed.created)[number], reason = "new") {
+	const child = makePi();
+	const ctx = makeContext(entry.child.sessionFile);
+	ctx.sessionManager.getSessionId = () => entry.child.sessionId;
+	await createSubagentsExtension(entry.config.scope)(child.pi as any);
+	await child.handlers.get("session_start")?.({ reason }, ctx);
+	const uplink: BoardPort = entry.config.scope.uplink;
+	return { ...child, ctx, uplink };
 }
 
 function settleChild(entry: { hooks: any }, output: string, error?: string): void {
@@ -925,7 +606,7 @@ describe("parent notices", () => {
 
 	it("batches notices that arrive together into one message with one card each", async () => {
 		const root = await rootSession();
-		await execute(root.tools, "subagent", { agents: [{ id: "scout", task: "look", channels: [] }] }, root.ctx);
+		await execute(root.tools, "subagent", { agents: [{ id: "scout", task: "look" }] }, root.ctx);
 		root.pi.sendMessage.mockClear();
 		settleChild(root.worker, "worker answer");
 		settleChild(managed.created[1], "scout answer");
@@ -964,7 +645,7 @@ describe("parent notices", () => {
 
 	it("parks a completion an aborted wait did not deliver until the parent stops", async () => {
 		const root = await rootSession();
-		await execute(root.tools, "subagent", { agents: [{ id: "scout", task: "look", channels: [] }] }, root.ctx);
+		await execute(root.tools, "subagent", { agents: [{ id: "scout", task: "look" }] }, root.ctx);
 		await root.handlers.get("agent_start")?.({ type: "agent_start" }, root.ctx);
 		root.pi.sendMessage.mockClear();
 		const controller = new AbortController();
@@ -1028,52 +709,59 @@ describe("parent notices", () => {
 		})]);
 	});
 
-	it("delivers child messages to a resumed child session", async () => {
-		const childRegistry = makeRegistryFake(["worker"]);
-		const ctx = makeContext(path.join(tmpRoot!, "child.jsonl"));
-		for (const reason of ["new", "resume", "reload"]) {
-			const child = makePi();
-			const uplink = makePort("worker");
-			await createSubagentsExtension({
-				kind: "child", registry: childRegistry, path: ["worker"],
-				identity: { id: "worker", task: "inspect", channels: ["parent"] }, uplink, services: makeServices(),
-			})(child.pi as any);
-			await child.handlers.get("session_start")?.({ reason }, ctx);
-			uplink.emit({ from: "parent", message: reason, responseExpected: false });
-			await tick();
-			const notification = child.pi.sendMessage.mock.calls.at(-1)?.[0];
-			expect(notification).toMatchObject({
-				customType: "subagents",
-				content: serializeAgentMessage({ from: "parent", content: reason, responseExpected: false }),
-				details: { subagent: [expect.objectContaining({ kind: "message_received", data: expect.objectContaining({ parameters: expect.objectContaining({ from: [], message: reason }) }) })] },
-			});
-			await child.handlers.get("session_shutdown")?.({}, ctx);
-		}
+	it.each(["new", "resume", "reload"])("delivers mentions on child session %s", async (reason) => {
+		const root = await rootSession();
+		const child = await childSession(root.worker, reason);
+		await execute(root.tools, "board_post", { message: `@worker ${reason}` }, root.ctx);
+		await tick();
+		expect(subagentNotices(child.pi)).toEqual([[expect.objectContaining({
+			content: expect.stringContaining(`@worker ${reason}`),
+		}), { triggerTurn: true }]]);
+		await child.handlers.get("session_shutdown")?.({}, child.ctx);
 	});
 
-	it("keeps message bodies verbatim in both directions", async () => {
+	it("escapes post bodies in notices and retains the original text without legacy message cards", async () => {
 		const root = await rootSession();
-		const child = makePi();
-		await createSubagentsExtension(root.worker.config.scope)(child.pi as any);
-		const ctx = makeContext(root.worker.child.sessionFile);
-		await startSession(child.handlers, ctx);
+		const child = await childSession(root.worker);
 		const body = "<raw> & **body**\nnext";
-		await execute(child.tools, "send", { to: "parent", message: body, expectResponse: false }, ctx);
-		await execute(root.tools, "send", { to: "worker", message: body, expectResponse: false }, root.ctx);
+		await execute(child.tools, "board_post", { message: `@parent ${body}` }, child.ctx);
+		await execute(root.tools, "board_post", { message: `@worker ${body}` }, root.ctx);
 		await tick();
 
-		for (const [pi, from, fromPath] of [[root.pi, "worker", ["worker"]], [child.pi, "parent", []]] as const) {
-			const notification = pi.sendMessage.mock.calls.at(-1)?.[0];
-			expect(notification.content).toBe(serializeAgentMessage({ from, content: body, responseExpected: false }));
-			expect(notification.details.subagent).toEqual([expect.objectContaining({
-				kind: "message_received",
-				data: expect.objectContaining({ parameters: expect.objectContaining({ from: fromPath, message: body }) }),
-			})]);
+		for (const [pi, board, author, sequence] of [[root.pi, "downstream", "worker", 2], [child.pi, "upstream", "parent", 3]] as const) {
+			const notices = subagentNotices(pi);
+			expect(notices).toHaveLength(1);
+			const [[notification]] = notices;
+			expect(notification.content).toContain(`<board_post board="${board}" from="${author}" sequence="${sequence}">`);
+			expect(notification.content).toContain("&lt;raw&gt; &amp; **body**\nnext");
+			expect(notification.details.boardPosts).toMatchObject([{ board, author, sequence, message: expect.stringContaining(body) }]);
+			expect(notification.content).toContain("</board_post>");
+			expect(notification.details?.subagent ?? []).toEqual([]);
 		}
 	});
 });
 
 describe("explicit hold", () => {
+	it("lets a held child mention its parent without exposing or releasing its answer", async () => {
+		const root = await rootSession();
+		const worker = await childSession(root.worker);
+		await root.provider.setHold({ ...root.ref("worker"), held: true });
+		await execute(worker.tools, "board_post", { message: "@parent progress update" }, worker.ctx);
+		settleChild(root.worker, "private answer");
+		await tick();
+
+		expect(noticesContaining(root.pi, "progress update")).toHaveLength(1);
+		expect(noticesContaining(root.pi, "private answer")).toEqual([]);
+		expect(root.provider.snapshot().nodes[0]).toMatchObject({ held: true, heldSettlement: "idle" });
+		const page = await execute(root.tools, "board_read", {}, root.ctx);
+		expect(page.structuredContent.posts).toMatchObject([{ kind: "assignment" }, { message: "@parent progress update" }]);
+
+		await root.provider.setHold({ ...root.ref("worker"), held: false });
+		await tick();
+		expect(noticesContaining(root.pi, "private answer")).toHaveLength(1);
+		expect(noticesContaining(root.pi, "progress update")).toHaveLength(1);
+	});
+
 	it("keeps a held child's answer from the parent until the user releases it", async () => {
 		const root = await rootSession();
 		await root.provider.setHold({ ...root.ref("worker"), held: true });
@@ -1157,7 +845,7 @@ describe("await_agents", () => {
 
 	it("streams per-child statuses through onUpdate and serves them to late views", async () => {
 		const root = await rootSession();
-		await execute(root.tools, "subagent", { agents: [{ id: "scout", task: "look", channels: [] }] }, root.ctx);
+		await execute(root.tools, "subagent", { agents: [{ id: "scout", task: "look" }] }, root.ctx);
 		const waiting = runTool(root.tools, "await_agents", { agents: ["worker", "scout"] }, root.ctx, { toolCallId: "await-call" });
 		await vi.waitFor(() => expect(waiting.updates.length).toBeGreaterThan(0));
 		settleChild(root.worker, "worker answer");
@@ -1201,11 +889,11 @@ describe("await_agents", () => {
 		expect(result.content[0].text).toContain("<agent_stopped");
 	});
 
-	it("ends at once when a child message reached the parent before the wait", async () => {
+	it("ends at once when a mention was queued before the wait", async () => {
 		const root = await rootSession();
 		await root.handlers.get("agent_start")?.({ type: "agent_start" }, root.ctx);
 		root.pi.sendMessage.mockClear();
-		await root.worker.config.scope.uplink.send({ to: "parent", message: "need a decision", expectResponse: false });
+		root.worker.config.scope.uplink.post("@parent need a decision");
 
 		const result = await runTool(root.tools, "await_agents", { agents: ["worker"] }, root.ctx).result;
 		expect(result.structuredContent).toMatchObject({ interrupted: true, agents: [expect.objectContaining({ id: "worker", status: "running" })] });
@@ -1215,16 +903,19 @@ describe("await_agents", () => {
 		expect(noticesContaining(root.pi, "need a decision")).toEqual([[expect.anything(), { triggerTurn: false }]]);
 	});
 
-	it("ends when a message arrives and reports the current child states", async () => {
+	it("ignores unmentioned posts and reports current child states when the parent is mentioned", async () => {
 		const root = await rootSession();
-		await execute(root.tools, "subagent", { agents: [{ id: "scout", task: "inspect", channels: [] }] }, root.ctx);
+		await execute(root.tools, "subagent", { agents: [{ id: "scout", task: "inspect" }] }, root.ctx);
 		await root.handlers.get("agent_start")?.({ type: "agent_start" }, root.ctx);
 		root.pi.sendMessage.mockClear();
 		const waiting = runTool(root.tools, "await_agents", { agents: ["worker", "scout"] }, root.ctx);
 		await vi.waitFor(() => expect(waiting.updates.length).toBeGreaterThan(0));
 		root.worker.hooks.onEvent({ type: "agent_settled" });
-		await execute(root.tools, "send", { to: "worker", message: "continue", expectResponse: false }, root.ctx);
-		await managed.created[1].config.scope.uplink.send({ to: "parent", message: "update", expectResponse: false });
+		await execute(root.tools, "board_post", { message: "@worker continue" }, root.ctx);
+		const scout: BoardPort = managed.created[1].config.scope.uplink;
+		scout.post("working on it");
+		await expectPending(waiting.result);
+		scout.post("@parent update");
 
 		const result = await waiting.result;
 		expect(result.structuredContent).toMatchObject({ interrupted: true, agents: [
@@ -1235,12 +926,12 @@ describe("await_agents", () => {
 		expect(result.details.subagent).toMatchObject({ kind: "await", data: { result: { interrupted: true } } });
 
 		await root.handlers.get("turn_end")?.({ type: "turn_end", outcome: "continue" }, root.ctx);
-		expect(noticesContaining(root.pi, "update")).toEqual([[expect.objectContaining({ content: expect.stringContaining("<agent_message") }), { triggerTurn: false }]]);
+		expect(noticesContaining(root.pi, "update")).toEqual([[expect.objectContaining({ content: expect.stringContaining("<board_post") }), { triggerTurn: false }]]);
 	});
 
 	it("leaves a completion outside the wait as a notice for after the wait", async () => {
 		const root = await rootSession();
-		await execute(root.tools, "subagent", { agents: [{ id: "scout", task: "inspect", channels: [] }] }, root.ctx);
+		await execute(root.tools, "subagent", { agents: [{ id: "scout", task: "inspect" }] }, root.ctx);
 		await root.handlers.get("agent_start")?.({ type: "agent_start" }, root.ctx);
 		root.pi.sendMessage.mockClear();
 		const waiting = runTool(root.tools, "await_agents", { agents: ["worker"] }, root.ctx);
@@ -1270,17 +961,15 @@ describe("await_agents", () => {
 		expect((await waiting.result).structuredContent.agents).toEqual([expect.objectContaining({ id: "worker", status: "idle" })]);
 	});
 
-	it("waits for work sent to an idle child before its next agent_start", async () => {
+	it("waits for a mentioned idle child before its next agent_start", async () => {
 		const root = await rootSession();
-		const child = makePi();
-		await createSubagentsExtension(root.worker.config.scope)(child.pi as any);
-		await startSession(child.handlers, makeContext(root.worker.child.sessionFile));
+		const child = await childSession(root.worker);
 		const first = runTool(root.tools, "await_agents", { agents: ["worker"] }, root.ctx);
 		await vi.waitFor(() => expect(first.updates.length).toBeGreaterThan(0));
 		root.worker.hooks.onEvent({ type: "agent_settled" });
 		await first.result;
 
-		await execute(root.tools, "send", { to: "worker", message: "continue", expectResponse: false }, root.ctx);
+		await execute(root.tools, "board_post", { message: "@worker continue" }, root.ctx);
 		await tick();
 		expect(child.pi.sendMessage.mock.calls.some(([message]) => message.content.includes("continue"))).toBe(true);
 		const status = await execute(root.tools, "check_status", { agent: "worker" }, root.ctx);
@@ -1296,7 +985,7 @@ describe("await_agents", () => {
 
 	it("returns every requested status when one child settled before the wait", async () => {
 		const root = await rootSession();
-		await execute(root.tools, "subagent", { agents: [{ id: "scout", task: "inspect", channels: [] }] }, root.ctx);
+		await execute(root.tools, "subagent", { agents: [{ id: "scout", task: "inspect" }] }, root.ctx);
 		settleChild(root.worker, "worker done");
 		const waiting = runTool(root.tools, "await_agents", { agents: ["worker", "scout"] }, root.ctx);
 		await vi.waitFor(() => expect(waiting.updates.length).toBeGreaterThan(0));
@@ -1310,8 +999,9 @@ describe("await_agents", () => {
 describe("tool cards", () => {
 	it("streams the delegation card through onUpdate and returns the settled card", async () => {
 		const root = await rootSession();
-		const spawning = runTool(root.tools, "subagent", { agents: [{ id: "scout", task: "look", channels: [] }] }, root.ctx);
+		const spawning = runTool(root.tools, "subagent", { agents: [{ id: "scout", task: "look" }] }, root.ctx);
 		const result = await spawning.result;
+		expect(result.structuredContent.agents[0]).not.toHaveProperty("channels");
 
 		expect(spawning.updates[0].details.subagent).toMatchObject({
 			kind: "delegation",
@@ -1324,99 +1014,140 @@ describe("tool cards", () => {
 			data: { result: { children: [expect.objectContaining({ path: ["scout"], status: "running" })] } },
 		});
 	});
+});
 
-	it("streams a blocking send from waiting to the responder's partial reply, then the full reply", async () => {
+describe("board_wait", () => {
+	it.each(["upstream", "downstream"])("wakes a nested owner on a %s mention and delivers it at the turn boundary", async (board) => {
 		const root = await rootSession();
-		const child = makePi();
-		await createSubagentsExtension(root.worker.config.scope)(child.pi as any);
-		const childCtx = makeContext(root.worker.child.sessionFile);
-		await startSession(child.handlers, childCtx);
+		const worker = await childSession(root.worker);
+		await execute(worker.tools, "subagent", { agents: [{ id: "scout", task: "check" }] }, worker.ctx);
+		const scout = await childSession(managed.created[1]);
+		await worker.handlers.get("agent_start")?.({ type: "agent_start" }, worker.ctx);
+		const wait = execute(worker.tools, "board_wait", {}, worker.ctx);
+		const sender = board === "upstream" ? root : scout;
+		await execute(sender.tools, "board_post", { message: "not a mention" }, sender.ctx);
+		await expectPending(wait);
 
-		const sending = runTool(root.tools, "send", { to: "worker", message: "question", expectResponse: true }, root.ctx);
-		await vi.waitFor(() => expect(child.pi.sendMessage.mock.calls.some(([message]) => message.content.includes("question"))).toBe(true));
-		const request = child.pi.sendMessage.mock.calls.find(([message]) => message.content.includes("question"))![0];
-		const correlationId = /correlation_id="([^"]+)"/.exec(request.content)![1];
-		expect(sending.updates.at(-1).details.subagent).toMatchObject({ kind: "send", state: "active", data: { result: { phase: "waiting" } } });
-
-		await child.handlers.get("message_update")?.({
-			type: "message_update",
-			assistantMessageEvent: {
-				type: "toolcall_delta",
-				contentIndex: 0,
-				toolCall: { id: "reply-call", name: "respond", arguments: { correlationId, message: "partial" } },
-			},
-		}, childCtx);
-		expect(sending.updates.at(-1).details.subagent).toMatchObject({
-			kind: "send",
-			state: "active",
-			data: { parameters: { to: "worker", message: "question", expectResponse: true }, result: { phase: "responding", response: "partial" } },
-		});
-
-		const reply = await execute(child.tools, "respond", { correlationId, message: "full answer" }, childCtx);
-		const result = await sending.result;
-		expect(result.content[0].text).toBe("full answer");
-		expect(result.details.subagent).toMatchObject({ kind: "send", state: "complete", data: { result: { phase: "complete", response: "full answer" } } });
-		expect(reply.details.subagent).toMatchObject({ kind: "respond", data: { parameters: { to: [], message: "full answer" } } });
+		const message = board === "upstream" ? "@worker check in" : "@parent check in";
+		await execute(sender.tools, "board_post", { message }, sender.ctx);
+		await expect(wait).resolves.toMatchObject({ details: { timedOut: false } });
+		expect(subagentNotices(worker.pi)).toEqual([]);
+		expect(worker.handlers.get("turn_end")?.({ type: "turn_end", outcome: "continue" }, worker.ctx)).toEqual({ continue: true });
+		expect(subagentNotices(worker.pi)).toEqual([[expect.objectContaining({
+			content: expect.stringContaining(`<board_post board="${board}"`),
+		}), { triggerTurn: false }]]);
+		expect(subagentNotices(root.pi)).toEqual([]);
+		expect(subagentNotices(scout.pi)).toEqual([]);
 	});
 
-	it("rejects a blocking send the target declines", async () => {
+	it("wakes for a child result without consuming its completion notice", async () => {
 		const root = await rootSession();
-		const received: RoutedMessage[] = [];
-		root.worker.config.scope.uplink.subscribe((message: RoutedMessage) => received.push(message));
-		const sending = runTool(root.tools, "send", { to: "worker", message: "question", expectResponse: true }, root.ctx);
-		await vi.waitFor(() => expect(received).toHaveLength(1));
+		await root.handlers.get("agent_start")?.({ type: "agent_start" }, root.ctx);
+		const waiting = execute(root.tools, "board_wait", {}, root.ctx);
+		await expectPending(waiting);
+		settleChild(root.worker, "saved answer");
+		await expect(waiting).resolves.toMatchObject({ details: { timedOut: false } });
 
-		await root.worker.config.scope.uplink.reject(received[0].correlationId, "declined");
-		await expect(sending.result).rejects.toThrow("declined");
+		await root.handlers.get("turn_end")?.({ type: "turn_end", outcome: "continue" }, root.ctx);
+		expect(noticesContaining(root.pi, "saved answer")).toEqual([[expect.objectContaining({
+			content: expect.stringContaining("<agent_idle"),
+		}), { triggerTurn: false }]]);
 	});
 
-	it("delivers a deferred reply as a later message notice", async () => {
+	it("cancels a wait and still reports an already queued mention on the next wait", async () => {
 		const root = await rootSession();
+		await root.handlers.get("agent_start")?.({ type: "agent_start" }, root.ctx);
 		const controller = new AbortController();
-		const received: RoutedMessage[] = [];
-		root.worker.config.scope.uplink.subscribe((message: RoutedMessage) => received.push(message));
-		const sending = runTool(root.tools, "send", { to: "worker", message: "question", expectResponse: true }, root.ctx, { signal: controller.signal });
-		await vi.waitFor(() => expect(received).toHaveLength(1));
+		const waiting = runTool(root.tools, "board_wait", {}, root.ctx, { signal: controller.signal });
+		await expectPending(waiting.result);
 		controller.abort();
+		await expect(waiting.result).rejects.toThrow(/abort|cancel/i);
 
-		const result = await sending.result;
-		expect(result.structuredContent).toMatchObject({ deferred: true, correlationId: received[0].correlationId });
-		expect(result.details.subagent).toMatchObject({ kind: "send", state: "aborted" });
-		await root.worker.config.scope.uplink.respond(received[0].correlationId, "late answer");
-		await vi.waitFor(() => expect(noticesContaining(root.pi, "late answer")).toHaveLength(1));
-		const [[notification]] = noticesContaining(root.pi, "late answer");
-		expect(notification.details.subagent).toEqual([expect.objectContaining({
-			kind: "message_received",
-			data: expect.objectContaining({ parameters: { from: ["worker"], message: "late answer", expectResponse: false } }),
-		})]);
+		root.worker.config.scope.uplink.post("@parent go ahead");
+		await expect(execute(root.tools, "board_wait", {}, root.ctx)).resolves.toMatchObject({ details: { timedOut: false } });
+		await root.handlers.get("turn_end")?.({ type: "turn_end", outcome: "continue" }, root.ctx);
+		expect(noticesContaining(root.pi, "go ahead")).toHaveLength(1);
 	});
 
-	it("reports a deferred send failure as a failed send card", async () => {
+	it("times out at five minutes without treating silence as completion", async () => {
 		const root = await rootSession();
-		const controller = new AbortController();
-		const received: RoutedMessage[] = [];
-		root.worker.config.scope.uplink.subscribe((message: RoutedMessage) => received.push(message));
-		const sending = runTool(root.tools, "send", { to: "worker", message: "question", expectResponse: true }, root.ctx, { signal: controller.signal });
-		await vi.waitFor(() => expect(received).toHaveLength(1));
-		controller.abort();
-		await sending.result;
-
-		await root.worker.config.scope.uplink.reject(received[0].correlationId, "declined");
-		await vi.waitFor(() => expect(noticesContaining(root.pi, "declined")).toHaveLength(1));
-		const [[notification]] = noticesContaining(root.pi, "declined");
-		expect(notification.details.subagent).toEqual([expect.objectContaining({
-			kind: "send",
-			state: "error",
-			data: expect.objectContaining({ parameters: expect.objectContaining({ message: "question" }), result: expect.objectContaining({ error: "declined" }) }),
-		})]);
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			const waiting = execute(root.tools, "board_wait", {}, root.ctx);
+			await vi.advanceTimersByTimeAsync(299_999);
+			await expectPending(waiting);
+			await vi.advanceTimersByTimeAsync(1);
+			await expect(waiting).resolves.toMatchObject({
+				content: [{ text: expect.stringMatching(/timed out/i) }],
+				details: { timedOut: true },
+			});
+			expect(root.provider.snapshot().nodes[0].state).toBe("running");
+			expect(subagentNotices(root.pi)).toEqual([]);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 
 describe("presentation provider", () => {
+	it("publishes membership and posts, and routes human mentions on the selected board", async () => {
+		const root = await rootSession();
+		const boards: SubagentBoards = root.provider.boards;
+		const events: SubagentBoardEvent[] = [];
+		const unsubscribe = boards.subscribe((event) => events.push(event));
+		const top = boards.list().find((board) => board.parentPath.length === 0)!;
+		expect(top).toMatchObject({ latest: 1, members: ["parent", "worker"] });
+		expect(root.provider.snapshot().nodes[0].channels).toEqual([]);
+
+		const worker = await childSession(root.worker);
+		await execute(worker.tools, "subagent", { agents: [{ id: "scout", task: "check below" }] }, worker.ctx);
+		const scout = await childSession(managed.created[1]);
+		expect(events).toContainEqual({ kind: "changed" });
+		const nested = boards.list().find((board) => key(board.parentPath) === key(["worker"]))!;
+		expect(nested).toMatchObject({ latest: 1, members: ["parent", "scout"] });
+		expect(nested.boardId).not.toBe(top.boardId);
+
+		const boardId = nested.boardId;
+		const post = await boards.post({ boardId, message: "@all please check" });
+		await tick();
+		expect(post).toMatchObject({
+			boardId, sequence: 2, author: "user", kind: "post", mentions: ["parent", "scout"], message: "@all please check",
+		});
+		expect(events.filter((event) => event.kind === "post")).toMatchObject([
+			{ post: { boardId, sequence: 1, kind: "assignment" } },
+			{ post },
+		]);
+		expect(noticesContaining(worker.pi, "please check")).toHaveLength(1);
+		expect(noticesContaining(scout.pi, "please check")).toHaveLength(1);
+		expect(subagentNotices(root.pi)).toEqual([]);
+		expect(boards.read({ boardId: top.boardId })).toMatchObject([{ kind: "assignment", mentions: ["worker"] }]);
+		expect(boards.read({ boardId, limit: 1 })).toEqual([post]);
+		expect(boards.read({ boardId, before: post.sequence })).toMatchObject([{ sequence: 1, kind: "assignment" }]);
+
+		unsubscribe();
+		const count = events.length;
+		await boards.post({ boardId, message: "after unsubscribe" });
+		expect(events).toHaveLength(count);
+	});
+
+	it("rejects oversize and out-of-team posts without delivering or recording them", async () => {
+		const root = await rootSession();
+		const worker = await childSession(root.worker);
+		await execute(worker.tools, "subagent", { agents: [{ id: "scout", task: "check below" }] }, worker.ctx);
+		const boards: SubagentBoards = root.provider.boards;
+		const { boardId } = boards.list().find((board) => board.parentPath.length === 0)!;
+		await expect(boards.post({ boardId, message: "@worker @scout cross-team" })).rejects.toThrow(/scout/);
+		await expect(execute(root.tools, "board_post", { message: "@worker @scout cross-team" }, root.ctx))
+			.rejects.toThrow(/scout/);
+		await expect(boards.post({ boardId, message: "a".repeat(8001) })).rejects.toThrow();
+		expect(boards.read({ boardId })).toHaveLength(1);
+		expect(subagentNotices(worker.pi)).toEqual([]);
+	});
+
 	it("registers one provider for the session lifetime and withdraws it at shutdown", async () => {
 		const root = await rootSession();
 		await execute(root.tools, "teardown", { agent: "worker" }, root.ctx);
-		await execute(root.tools, "subagent", { agents: [{ id: "worker", task: "again", channels: [] }] }, root.ctx);
+		await execute(root.tools, "subagent", { agents: [{ id: "worker", task: "again" }] }, root.ctx);
 		root.bus.emit(SUBAGENT_PROVIDER_REQUEST, {});
 
 		expect(new Set(root.bus.responses.map((response) => response.provider))).toEqual(new Set([root.provider]));
@@ -1425,14 +1156,14 @@ describe("presentation provider", () => {
 		expect(root.bus.responses.at(-1)).toEqual({ provider: undefined });
 	});
 
-	it("publishes ready after restoring persisted children", async () => {
+	it("seeds briefs for pre-board children before publishing ready", async () => {
 		const rootSessionFile = path.join(tmpRoot!, "root.jsonl");
 		const workerSessionFile = path.join(tmpRoot!, "root.subagents", "sessions", "worker.jsonl");
 		fs.mkdirSync(path.dirname(workerSessionFile), { recursive: true });
 		fs.writeFileSync(rootSessionFile, "");
 		fs.writeFileSync(workerSessionFile, "");
 		appendAgentAdded(ensurePersistence(rootSessionFile), {
-			id: "worker", kind: "agent", task: "restore worker", channels: [], sessionFile: workerSessionFile, sessionId: "worker-session",
+			id: "worker", kind: "agent", task: "restore worker", channels: ["obsolete"], sessionFile: workerSessionFile, sessionId: "worker-session",
 		});
 		const root = makePi();
 		const bus = makeEventBus();
@@ -1446,6 +1177,9 @@ describe("presentation provider", () => {
 		expect(kinds.indexOf("node_added")).toBeLessThan(kinds.indexOf("ready"));
 		const provider = bus.responses.at(-1)?.provider;
 		expect(provider.snapshot()).toMatchObject({ ready: true, nodes: [expect.objectContaining({ path: ["worker"] })] });
+		const [team] = provider.boards.list();
+		expect(team.members).toEqual(["parent", "worker"]);
+		expect(provider.boards.read(team)).toMatchObject([{ kind: "assignment", mentions: ["worker"], message: "restore worker" }]);
 	});
 
 	it("merges the child's last action into one activity field that survives settle", async () => {
@@ -1461,7 +1195,7 @@ describe("presentation provider", () => {
 });
 
 describe("root orchestration integration", () => {
-	it("keeps the session manager and router alive across empty teardown and respawn", async () => {
+	it("keeps the session manager and board history across empty teardown and respawn", async () => {
 		const parentSessionFile = path.join(tmpRoot!, "parent.jsonl");
 		fs.writeFileSync(parentSessionFile, "");
 		const { pi, tools, handlers } = makePi();
@@ -1473,7 +1207,7 @@ describe("root orchestration integration", () => {
 		await startSession(handlers, firstContext);
 
 		await execute(tools, "subagent", {
-			agents: [{ id: "worker", task: "first run", channels: [] }],
+			agents: [{ id: "worker", task: "first run" }],
 		}, firstContext);
 		await execute(tools, "teardown", { agent: "worker" }, firstContext);
 
@@ -1482,25 +1216,31 @@ describe("root orchestration integration", () => {
 			modelRegistry: { getAvailable: () => [{ provider: "astra", id: "second" }] },
 		});
 		await execute(tools, "subagent", {
-			agents: [{ id: "worker", task: "second run", channels: [] }],
+			agents: [{ id: "worker", task: "second run" }],
 		}, secondContext);
 
 		expect(managed.created.map((entry) => entry.config.modelRef)).toEqual([
 			"astra/first",
 			"astra/second",
 		]);
-		await expect(execute(tools, "send", {
-			to: "worker",
-			message: "route after empty teardown",
-			expectResponse: false,
-		}, secondContext)).resolves.toMatchObject({
-			content: [{ text: "Message sent to worker." }],
-		});
+		const first: BoardPort = managed.created[0].config.scope.uplink;
+		const second: BoardPort = managed.created[1].config.scope.uplink;
+		expect(() => first.post("stale post")).toThrow();
+		expect(() => first.read({})).toThrow();
+		const posts: BoardPost[] = [];
+		second.subscribe((post) => posts.push(post));
+		await execute(tools, "board_post", { message: "@worker route after empty teardown" }, secondContext);
+		expect(posts).toMatchObject([{ message: "@worker route after empty teardown", sequence: 3 }]);
+		expect(second.read({}).posts).toMatchObject([
+			{ kind: "assignment", message: "first run" },
+			{ kind: "assignment", message: "second run" },
+			posts[0],
+		]);
 		await expect(execute(tools, "check_status", { agent: "worker" }, secondContext))
 			.resolves.toMatchObject({ content: [{ text: expect.stringContaining("State: running") }] });
 	});
 
-	it("keeps the router open and parent-only after a failed staged spawn", async () => {
+	it("publishes only committed members and assignments after a failed staged spawn", async () => {
 		const parentSessionFile = path.join(tmpRoot!, "parent.jsonl");
 		fs.writeFileSync(parentSessionFile, "");
 		let failFirst = true;
@@ -1513,18 +1253,20 @@ describe("root orchestration integration", () => {
 		await startSession(handlers, ctx);
 
 		await expect(execute(tools, "subagent", {
-			agents: [{ id: "failed", task: "fail", channels: [] }],
+			agents: [{ id: "staged", task: "never visible" }, { id: "failed", task: "fail" }],
 		}, ctx)).rejects.toThrow("construction failed");
 		failFirst = false;
 		await execute(tools, "subagent", {
-			agents: [{ id: "worker", task: "succeed", channels: [] }],
+			agents: [{ id: "worker", task: "succeed" }],
 		}, ctx);
 
-		await expect(execute(tools, "send", {
-			to: "worker",
-			message: "route after rollback",
-			expectResponse: false,
-		}, ctx)).resolves.toMatchObject({ content: [{ text: "Message sent to worker." }] });
+		const page = await execute(tools, "board_read", {}, ctx);
+		expect(page.structuredContent).toMatchObject({
+			members: ["parent", "worker"],
+			posts: [{ sequence: 1, kind: "assignment", message: "succeed" }],
+		});
+		await expect(execute(tools, "board_post", { message: "@worker route after rollback" }, ctx))
+			.resolves.toMatchObject({ structuredContent: { post: { mentions: ["worker"] } } });
 	});
 
 	it("uses one session-start model catalog for fmodel completions", async () => {
@@ -1549,7 +1291,7 @@ describe("root orchestration integration", () => {
 		await createSubagentsExtension({ kind: "root" })(pi as any);
 		const ctx = makeContext(parentSessionFile);
 		await startSession(handlers, ctx);
-		await execute(tools, "subagent", { agents: [{ id: "worker", task: "inspect", channels: [] }] }, ctx);
+		await execute(tools, "subagent", { agents: [{ id: "worker", task: "inspect" }] }, ctx);
 		const registry = managed.created[0].config.scope.registry as AgentSessionRegistry;
 
 		await handlers.get("agent_start")?.({ type: "agent_start" }, ctx);
@@ -1578,8 +1320,8 @@ describe("root orchestration integration", () => {
 
 		await execute(tools, "subagent", {
 			agents: [
-				{ id: "first", task: "one", model: "cheap", channels: [] },
-				{ id: "second", task: "two", model: "cheap", channels: [] },
+				{ id: "first", task: "one", model: "cheap" },
+				{ id: "second", task: "two", model: "cheap" },
 			],
 		}, ctx);
 
@@ -1588,7 +1330,7 @@ describe("root orchestration integration", () => {
 		expect(warnings).toHaveLength(1);
 	});
 
-	it("keeps a concurrent spawn routable when the last-child teardown finishes first", async () => {
+	it("keeps a concurrent spawn on the board when the last-child teardown finishes first", async () => {
 		const parentSessionFile = path.join(tmpRoot!, "parent.jsonl");
 		fs.writeFileSync(parentSessionFile, "");
 		const { pi, tools, handlers } = makePi();
@@ -1597,25 +1339,22 @@ describe("root orchestration integration", () => {
 		await startSession(handlers, ctx);
 
 		await execute(tools, "subagent", {
-			agents: [{ id: "old", task: "remove me", channels: [] }],
+			agents: [{ id: "old", task: "remove me" }],
 		}, ctx);
 
 		// The TUI widget import suspends this command after it has obtained the
 		// per-session manager. Teardown wins that gap, which used to clear the
 		// extension's manager slot before this spawn committed to the registry.
 		const racingSpawn = execute(tools, "subagent", {
-			agents: [{ id: "new", task: "survive the race", channels: [] }],
+			agents: [{ id: "new", task: "survive the race" }],
 		}, ctx);
 		await execute(tools, "teardown", { agent: "old" }, ctx);
 		await racingSpawn;
 
-		await expect(execute(tools, "send", {
-			to: "new",
-			message: "still reachable",
-			expectResponse: false,
-		}, ctx)).resolves.toMatchObject({
-			content: [{ text: "Message sent to new." }],
-		});
+		await expect(execute(tools, "board_post", { message: "@new still reachable" }, ctx))
+			.resolves.toMatchObject({ structuredContent: { post: { mentions: ["new"] } } });
+		const board = await execute(tools, "board_read", {}, ctx);
+		expect(board.structuredContent.members).toEqual(["parent", "new"]);
 		await expect(execute(tools, "check_status", { agent: "new" }, ctx))
 			.resolves.toMatchObject({ content: [{ text: expect.stringContaining("State: running") }] });
 	});
@@ -1631,7 +1370,7 @@ describe("root orchestration integration", () => {
 		await startSession(handlers, ctx);
 
 		await execute(tools, "subagent", {
-			agents: [{ id: "worker", task: "temporary", channels: [] }],
+			agents: [{ id: "worker", task: "temporary" }],
 		}, ctx);
 		await execute(tools, "teardown", { agent: "worker" }, ctx);
 		expect(unsubscribe).not.toHaveBeenCalled();
@@ -1662,13 +1401,13 @@ describe("root orchestration integration", () => {
 
 		await execute(tools, "subagent", {
 			agents: [
-				{ id: "worker", agent: "skilled", task: "use skills", channels: [] },
-				{ id: "peer", task: "stay alive", channels: [] },
+				{ id: "worker", agent: "skilled", task: "use skills" },
+				{ id: "peer", task: "stay alive" },
 			],
 		}, ctx);
 		await execute(tools, "teardown", { agent: "worker" }, ctx);
 		await execute(tools, "subagent", {
-			agents: [{ id: "worker", task: "no skills", channels: [] }],
+			agents: [{ id: "worker", task: "no skills" }],
 		}, ctx);
 
 		expect(managed.created[0].config.skillPaths).toEqual(["/skills/debugging/SKILL.md"]);
@@ -1684,7 +1423,7 @@ describe("root orchestration integration", () => {
 		await startSession(handlers, ctx);
 
 		await execute(tools, "subagent", {
-			agents: [{ id: "worker", task: "inspect", channels: [] }],
+			agents: [{ id: "worker", task: "inspect" }],
 		}, ctx);
 		expect(managed.createManagedChildSession).toHaveBeenCalledTimes(1);
 		const created = managed.created[0];
@@ -1696,7 +1435,7 @@ describe("root orchestration integration", () => {
 				kind: "child",
 				registry: expect.anything(),
 				path: ["worker"],
-				identity: { id: "worker", task: "inspect", channels: ["parent"] },
+				identity: { id: "worker", task: "inspect" },
 			},
 		});
 		expect(ctx.ui.setWidget).toHaveBeenCalled();
@@ -1746,10 +1485,11 @@ describe("root orchestration integration", () => {
 		expect(lifecycleLog).toContain("replacement-session");
 
 		await execute(tools, "subagent", {
-			agents: [{ id: "peer", task: "coordinate", channels: ["worker"] }],
+			agents: [{ id: "peer", task: "coordinate" }],
 		}, ctx);
 		expect(managed.createManagedChildSession).toHaveBeenCalledTimes(2);
-		expect(managed.created[1].config.scope.identity.channels).toEqual(["worker", "parent"]);
+		expect(managed.created[1].config.scope.identity).toEqual({ id: "peer", task: "coordinate" });
+		expect(managed.created[1].config.scope.uplink.read({}).members).toEqual(["parent", "worker", "peer"]);
 
 		await execute(tools, "interrupt", { agent: "worker" }, ctx);
 		expect(created.child.abort).toHaveBeenCalledTimes(1);
@@ -1764,7 +1504,7 @@ describe("root orchestration integration", () => {
 		await startSession(handlers, ctx);
 
 		await execute(tools, "subagent", {
-			agents: [{ id: "worker", task: "inspect", channels: [] }],
+			agents: [{ id: "worker", task: "inspect" }],
 		}, ctx);
 		const worker = managed.created[0];
 		worker.hooks.onEvent({
@@ -1834,7 +1574,7 @@ describe("root orchestration integration", () => {
 		await startSession(handlers, ctx);
 
 		await execute(tools, "subagent", {
-			agents: [{ id: "worker", task: "inspect", channels: [] }],
+			agents: [{ id: "worker", task: "inspect" }],
 		}, ctx);
 		const worker = managed.created[0];
 
@@ -1916,7 +1656,6 @@ describe("root orchestration integration", () => {
 			id: "worker",
 			kind: "agent",
 			task: "restore worker",
-			channels: [],
 			sessionFile: workerSessionFile,
 			sessionId: "worker-session",
 		});
@@ -1924,7 +1663,6 @@ describe("root orchestration integration", () => {
 			id: "scout",
 			kind: "agent",
 			task: "restore scout",
-			channels: [],
 			sessionFile: scoutSessionFile,
 			sessionId: "scout-session",
 		});
@@ -1932,7 +1670,6 @@ describe("root orchestration integration", () => {
 			id: "probe",
 			kind: "agent",
 			task: "restore probe",
-			channels: [],
 			sessionFile: probeSessionFile,
 			sessionId: "probe-session",
 		});
@@ -1978,7 +1715,6 @@ describe("root orchestration integration", () => {
 			id: "worker",
 			kind: "agent",
 			task: "restore worker",
-			channels: [],
 			sessionFile: workerSessionFile,
 			sessionId: "worker-session",
 		});
@@ -2008,45 +1744,22 @@ describe("root orchestration integration", () => {
 		expect(node.lastOutput).toBeUndefined();
 	});
 
-	it("refuses to await an agent already blocked on the parent's response", async () => {
-		const parentSessionFile = path.join(tmpRoot!, "parent.jsonl");
-		fs.writeFileSync(parentSessionFile, "");
-		const { pi, tools, handlers } = makePi();
-		await createSubagentsExtension({ kind: "root" })(pi as any);
-		const ctx = makeContext(parentSessionFile);
-		await startSession(handlers, ctx);
+	it("does not interrupt a later await with a mention already delivered to the parent", async () => {
+		const root = await rootSession();
+		const child = await childSession(root.worker);
+		child.uplink.post("@parent which approach should I take?");
+		await tick();
+		expect(noticesContaining(root.pi, "which approach")).toHaveLength(1);
 
-		await execute(tools, "subagent", {
-			agents: [{ id: "worker", task: "inspect", channels: [] }],
-		}, ctx);
-		managed.created[0].hooks.onEvent({ type: "agent_start" });
-
-		// The blocking send lands before the wait starts, so its notification is
-		// already flushed out of the queue — the wait cannot rely on draining it.
-		const uplink: MessagePort = managed.created[0].config.scope.uplink;
-		await uplink.send({
-			to: "parent",
-			message: "which approach should I take?",
-			expectResponse: true,
-			correlationId: "corr-blocked",
-		});
-		expect(pi.sendMessage).toHaveBeenCalledWith(
-			expect.objectContaining({ content: expect.stringContaining("corr-blocked") }),
-			expect.anything(),
-		);
-
-		const settled = await Promise.race([
-			execute(tools, "await_agents", {}, ctx),
-			new Promise<string>((resolve) => {
-				setTimeout(() => resolve("WAIT DID NOT RETURN"), 100);
-			}),
-		]);
-		expect(settled.content[0].text).toContain("worker");
-		expect(settled.content[0].text).toMatch(/respond/i);
-		expect(settled.structuredContent).toMatchObject({ interrupted: true, error: expect.stringContaining("Cannot wait") });
+		const waiting = runTool(root.tools, "await_agents", {}, root.ctx);
+		await vi.waitFor(() => expect(waiting.updates.length).toBeGreaterThan(0));
+		await expectPending(waiting.result);
+		settleChild(root.worker, "completed");
+		const result = await waiting.result;
+		expect(result.structuredContent.agents).toMatchObject([{ id: "worker", status: "idle", output: "completed" }]);
 	});
 
-	it("creates a separate registry for each root session", async () => {
+	it("isolates boards and listeners across roots with identical member names", async () => {
 		const firstParentSessionFile = path.join(tmpRoot!, "first-parent.jsonl");
 		const secondParentSessionFile = path.join(tmpRoot!, "second-parent.jsonl");
 		fs.writeFileSync(firstParentSessionFile, "");
@@ -2059,16 +1772,29 @@ describe("root orchestration integration", () => {
 		await startSession(second.handlers, makeContext(secondParentSessionFile));
 
 		await execute(first.tools, "subagent", {
-			agents: [{ id: "worker", task: "work in the first root", channels: [] }],
+			agents: [{ id: "worker", task: "work in the first root" }],
 		}, makeContext(firstParentSessionFile));
 		await execute(second.tools, "subagent", {
-			agents: [{ id: "worker", task: "work in the second root", channels: [] }],
+			agents: [{ id: "worker", task: "work in the second root" }],
 		}, makeContext(secondParentSessionFile));
 
 		expect(managed.created).toHaveLength(2);
 		expect(managed.created[0].config.path).toEqual(["worker"]);
 		expect(managed.created[1].config.path).toEqual(["worker"]);
 		expect(managed.created[0].config.scope.registry).not.toBe(managed.created[1].config.scope.registry);
+		const alpha = await childSession(managed.created[0]);
+		const beta = await childSession(managed.created[1]);
+		alpha.uplink.post("@parent only the first");
+		beta.uplink.post("only the second");
+		await tick();
+		expect(alpha.uplink.read({}).posts).toMatchObject([
+			{ message: "work in the first root" }, { message: "@parent only the first" },
+		]);
+		expect(beta.uplink.read({}).posts).toMatchObject([
+			{ message: "work in the second root" }, { message: "only the second" },
+		]);
+		expect(noticesContaining(first.pi, "only the first")).toHaveLength(1);
+		expect(subagentNotices(second.pi)).toEqual([]);
 	});
 
 	it("forks from the parent session with its complete active tool set and thinking level", async () => {
@@ -2104,12 +1830,15 @@ describe("root orchestration integration", () => {
 			scope: {
 				kind: "child",
 				path: ["clone"],
-				identity: { id: "clone", task: "explore another path", channels: ["parent"] },
+				identity: { id: "clone", task: "explore another path" },
 			},
 		});
 		const allowedTools = managed.created[0].config.toolPolicy.allowedTools;
-		expect(new Set(allowedTools)).toEqual(new Set(["read", "mcp__external__custom", "respond"]));
-		expect(allowedTools).toHaveLength(3);
+		expect(allowedTools).toEqual(["read", "mcp__external__custom", "board_read", "board_post", "board_wait"]);
+		const board = await execute(tools, "board_read", {}, ctx);
+		expect(board.structuredContent.posts).toMatchObject([
+			{ kind: "assignment", message: "explore another path", mentions: ["clone"] },
+		]);
 	});
 
 	it("restores a torn-down child without RPC", async () => {
@@ -2121,7 +1850,7 @@ describe("root orchestration integration", () => {
 		await startSession(handlers, ctx);
 
 		await execute(tools, "subagent", {
-			agents: [{ id: "worker", task: "inspect", channels: [] }],
+			agents: [{ id: "worker", task: "inspect" }],
 		}, ctx);
 		const first = managed.created[0];
 		fs.mkdirSync(path.dirname(first.child.sessionFile), { recursive: true });
@@ -2130,12 +1859,7 @@ describe("root orchestration integration", () => {
 		await execute(tools, "teardown", { agent: "worker" }, ctx);
 		expect(first.child.dispose).toHaveBeenCalledTimes(1);
 		await execute(tools, "resurrect", {
-			agents: [{
-			id: "worker-restored",
-			sessionId: first.child.sessionId,
-			channels: [],
-			task: "continue",
-		}],
+			agents: [{ id: "worker-restored", sessionId: first.child.sessionId, task: "continue" }],
 		}, ctx);
 		expect(managed.createManagedChildSession).toHaveBeenCalledTimes(2);
 		expect(managed.created[1].config).toMatchObject({
@@ -2144,6 +1868,14 @@ describe("root orchestration integration", () => {
 			// Nothing declared a model, so no override reaches construction and the
 			// resumed session keeps the model it last ran on.
 			modelRef: undefined,
+		});
+		const board = await execute(tools, "board_read", {}, ctx);
+		expect(board.structuredContent).toMatchObject({
+			members: ["parent", "worker-restored"],
+			posts: [
+				{ kind: "assignment", message: "inspect", mentions: ["worker"] },
+				{ kind: "assignment", message: "continue", mentions: ["worker-restored"] },
+			],
 		});
 	});
 
@@ -2156,7 +1888,7 @@ describe("root orchestration integration", () => {
 		await startSession(handlers, ctx);
 
 		await execute(tools, "subagent", {
-			agents: [{ id: "worker", task: "inspect", channels: [] }],
+			agents: [{ id: "worker", task: "inspect" }],
 		}, ctx);
 		const first = managed.created[0];
 		fs.mkdirSync(path.dirname(first.child.sessionFile), { recursive: true });
@@ -2185,7 +1917,6 @@ describe("root orchestration integration", () => {
 			agents: [{
 				id: "worker-restored",
 				sessionId: first.child.sessionId,
-				channels: [],
 				task: "continue",
 			}],
 		}, ctx);
@@ -2231,7 +1962,7 @@ describe("root orchestration integration", () => {
 		await startSession(handlers, ctx);
 
 		await execute(tools, "subagent", {
-			agents: [{ id: "worker", task: "inspect", channels: [] }],
+			agents: [{ id: "worker", task: "inspect" }],
 		}, ctx);
 		const first = managed.created[0];
 		fs.mkdirSync(path.dirname(first.child.sessionFile), { recursive: true });
@@ -2242,7 +1973,6 @@ describe("root orchestration integration", () => {
 			agents: [{
 				id: "worker-restored",
 				sessionId: first.child.sessionId,
-				channels: [],
 				task: "continue",
 				model: "provider/other",
 			},
@@ -2283,7 +2013,7 @@ describe("root orchestration integration", () => {
 		await startSession(handlers, ctx);
 
 		await execute(tools, "subagent", {
-			agents: [{ id: "worker", persona: "pinned", task: "inspect", channels: [] }],
+			agents: [{ id: "worker", persona: "pinned", task: "inspect" }],
 		}, ctx);
 		const first = managed.created[0];
 		fs.mkdirSync(path.dirname(first.child.sessionFile), { recursive: true });
@@ -2294,7 +2024,6 @@ describe("root orchestration integration", () => {
 			agents: [{
 				id: "worker-restored",
 				sessionId: first.child.sessionId,
-				channels: [],
 				task: "continue",
 				model: "provider/other",
 			},
@@ -2304,7 +2033,7 @@ describe("root orchestration integration", () => {
 		expect(managed.created[1].config.modelRef).toBe("provider/pinned");
 	});
 
-	it("revives an errored child on a later send but keeps a dead runtime unreachable", async () => {
+	it("revives an errored child on a later mention but keeps a dead runtime unreachable", async () => {
 		const parentSessionFile = path.join(tmpRoot!, "parent.jsonl");
 		fs.writeFileSync(parentSessionFile, "");
 		const { pi, tools, handlers } = makePi();
@@ -2313,7 +2042,7 @@ describe("root orchestration integration", () => {
 		await startSession(handlers, ctx);
 
 		await execute(tools, "subagent", {
-			agents: [{ id: "worker", task: "inspect", channels: [] }, { id: "doomed", task: "inspect", channels: [] }],
+			agents: [{ id: "worker", task: "inspect" }, { id: "doomed", task: "inspect" }],
 		}, ctx);
 		const worker = managed.created[0];
 		const doomed = managed.created[1];
@@ -2329,10 +2058,13 @@ describe("root orchestration integration", () => {
 		const erroredStatus = await execute(tools, "check_status", { agent: "worker" }, ctx);
 		expect(erroredStatus.content[0].text).toMatch(/errored/i);
 
-		// The operator cleared the source condition — a retry must be delivered
-		// rather than replaying the cached failure.
-		const retry = await execute(tools, "send", { to: "worker", message: "try again", expectResponse: false }, ctx);
-		expect(retry.content[0].text).toContain("Message sent to worker.");
+		const child = await childSession(worker);
+		await execute(tools, "board_post", { message: "credentials fixed" }, ctx);
+		expect(subagentNotices(child.pi)).toEqual([]);
+		const retry = await execute(tools, "board_post", { message: "@worker try again" }, ctx);
+		expect(retry.structuredContent.post.mentions).toEqual(["worker"]);
+		await tick();
+		expect(noticesContaining(child.pi, "try again")).toHaveLength(1);
 		worker.hooks.onEvent({ type: "agent_start" });
 		const revivedStatus = await execute(tools, "check_status", { agent: "worker" }, ctx);
 		expect(revivedStatus.content[0].text).toMatch(/running/i);
@@ -2342,8 +2074,8 @@ describe("root orchestration integration", () => {
 		doomed.hooks.onShutdownRequested();
 		const deadStatus = await execute(tools, "check_status", { agent: "doomed" }, ctx);
 		expect(deadStatus.content[0].text).toMatch(/dead/i);
-		await expect(execute(tools, "send", { to: "doomed", message: "anyone home", expectResponse: false }, ctx))
-			.rejects.toThrow(/unavailable|dead/i);
+		await expect(execute(tools, "board_post", { message: "@doomed anyone home" }, ctx)).rejects.toThrow(/doomed/i);
+		expect(child.uplink.read({}).members).toEqual(["parent", "worker"]);
 	});
 
 	it("inherits the active parent model and thinking level when model is omitted or empty", async () => {
@@ -2362,8 +2094,8 @@ describe("root orchestration integration", () => {
 
 		await execute(tools, "subagent", {
 			agents: [
-				{ id: "omitted", task: "inherit", channels: [] },
-				{ id: "empty", agent: "", model: "", task: "inherit", channels: [] },
+				{ id: "omitted", task: "inherit" },
+				{ id: "empty", agent: "", model: "", task: "inherit" },
 			],
 		}, ctx);
 
@@ -2405,7 +2137,7 @@ describe("root orchestration integration", () => {
 		fs.writeFileSync(parentSessionFile, "");
 		fs.mkdirSync(path.join(tmpRoot!, ".pi", "agents"), { recursive: true });
 		fs.mkdirSync(childCwd);
-		fs.writeFileSync(path.join(tmpRoot!, ".pi", "agents", "reviewer.md"), `---\nname: reviewer\ndescription: Review changes\ntools: send\nskills: debugging\nmodel: pinned/model\n---\nReview carefully.`);
+		fs.writeFileSync(path.join(tmpRoot!, ".pi", "agents", "reviewer.md"), `---\nname: reviewer\ndescription: Review changes\ntools: send, respond\nskills: debugging\nmodel: pinned/model\n---\nReview carefully.`);
 
 		const { pi, tools, handlers } = makePi();
 		pi.getCommands.mockReturnValue([
@@ -2445,8 +2177,7 @@ describe("root orchestration integration", () => {
 			},
 		});
 		const allowedTools = managed.created[0].config.toolPolicy.allowedTools;
-		expect(new Set(allowedTools)).toEqual(new Set(["send", "respond"]));
-		expect(allowedTools).toHaveLength(2);
+		expect(allowedTools).toEqual(["board_read", "board_post", "board_wait"]);
 		// Adjudicated: the specialist body rides as the spawn-declared persona
 		// payload; only identity XML is appended as addendum.
 		expect(managed.created[0].config.persona).toEqual({ name: "reviewer", body: "Review carefully." });

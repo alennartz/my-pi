@@ -1,12 +1,12 @@
 # Orchestration Patterns
 
-Read the section that matches the selected work shape. Each section defines the topology, communication direction, and completion boundary. Use [COORDINATION.md](COORDINATION.md) for send semantics and blocking rules.
+Read the section that matches the selected work shape. Each section defines the topology, communication direction, and completion boundary. Use [COORDINATION.md](COORDINATION.md) for board selection, mentions, and waits.
 
 ## Fan-out / Fan-in
 
 **Use when:** tasks are independent and the parent can combine their results.
 
-**Topology:** spawn one agent per task. Use no peer channels.
+**Topology:** spawn one agent per task. Have each work independently and return its findings as final text.
 
 For specialist review, give each reviewer the same artifact and requirements but a distinct review lens. Ask for findings, supporting evidence, and unchecked areas. The parent deduplicates findings and resolves or surfaces disagreements.
 
@@ -16,7 +16,7 @@ For specialist review, give each reviewer the same artifact and requirements but
 
 **Use when:** each stage depends on the result of the preceding stage.
 
-**Topology:** connect stages in one direction, such as `a → b → c`. Give each stage a channel to the next stage only.
+**Topology:** order stages, such as `a → b → c`. Ask each stage to mention its successor with a link to the ready artifact, or spawn the successor at handoff.
 
 **Completion:** each stage hands off its result before the next stage starts its dependent work. The final stage returns the pipeline result.
 
@@ -24,7 +24,7 @@ For specialist review, give each reviewer the same artifact and requirements but
 
 **Use when:** independent work benefits from selective lateral consultation.
 
-**Topology:** give each specialist only the peer channels it needs. Keep the parent as the lead and synthesizer.
+**Topology:** identify shared contracts. Specialists mention affected teammates when a contract changes or a dependency is ready.
 
 **Completion:** each specialist returns its own deliverable. The parent resolves overlap and combines the results.
 
@@ -32,15 +32,15 @@ For specialist review, give each reviewer the same artifact and requirements but
 
 **Use when:** several idle specialists can answer the same question and the parent needs their perspectives together.
 
-**Topology:** send blocking requests from the parent to the specialists in one turn. Do not create peer channels unless the specialists must discuss with one another.
+**Topology:** post one question on the downstream board, mentioning each specialist. Ask for answers as final text to keep opinions independent.
 
-**Completion:** the parent receives every response and compares the perspectives.
+**Completion:** the parent collects each result with `await_agents` or idle notices and compares the perspectives.
 
 ## Persistent Specialists
 
 **Use when:** the same specialists will receive work repeatedly during the session.
 
-**Topology:** keep an active set of named agents. Send new work to idle agents instead of spawning replacements.
+**Topology:** keep an active set of named agents. Mention idle agents on the board with their next task instead of spawning replacements.
 
 **Completion:** an agent reports its result and returns to idle. Retain the set until the repeated work ends. Read [ADVANCED.md](ADVANCED.md) before teardown or resurrection.
 
@@ -48,7 +48,7 @@ For specialist review, give each reviewer the same artifact and requirements but
 
 **Use when:** a producer's result improves through review and revision.
 
-**Topology:** use a parent-driven loop when the parent should mediate each round. Use mutual producer and reviewer channels when the agents can exchange drafts directly.
+**Topology:** use a parent-driven loop when the parent should mediate each round. Otherwise the producer and reviewer mention each other with links to drafts and feedback.
 
 **Completion:** stop after the reviewer accepts the result or the parent resolves the remaining findings. Return the accepted artifact, not an intermediate draft.
 
@@ -80,6 +80,6 @@ For specialist review, give each reviewer the same artifact and requirements but
 
 **Use when:** a decision benefits from opposing positions that must engage with each other.
 
-**Topology:** assign each agent a position and give the positions peer channels. A full mesh fits two or three positions. Use a smaller topology for more positions.
+**Topology:** assign each agent a position. Have agents mention the opponents whose arguments they challenge. Set a round limit.
 
 **Completion:** each agent states its final position and either concedes or records the unresolved impasse. The parent makes the decision.

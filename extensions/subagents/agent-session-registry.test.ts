@@ -17,8 +17,6 @@ function operational(overrides: Partial<AgentOperationalSnapshot> = {}): AgentOp
 		usage: usage(),
 		lastTurnInput: 0,
 		hasSubgroup: false,
-		pendingCorrelations: [],
-		waitingFor: [],
 		...overrides,
 	};
 }
@@ -32,7 +30,6 @@ function rootSnapshot(overrides: Partial<AgentNodeSnapshot> = {}): AgentNodeSnap
 		sessionId: "root-session",
 		sessionFile: "/sessions/root.jsonl",
 		cwd: "/repo",
-		channels: [],
 		operational: operational({ state: "idle" }),
 		...overrides,
 		path: [],
@@ -73,7 +70,6 @@ function request(localId: string, overrides: Partial<CreateAgentNodeRequest> = {
 	return {
 		localId,
 		task: `task-${localId}`,
-		channels: [],
 		session,
 		hooks: makeHooks(),
 		initialOperational: operational(),
@@ -258,23 +254,16 @@ describe("AgentSessionRegistry atomic creation and snapshots", () => {
 		expect(events[0]).toMatchObject({ type: "node_updated", previous: before, node: after });
 
 		try {
-			(next.pendingCorrelations as string[]).push("input-mutation");
-		} catch {
-			// A frozen input is also safe; it must not leak into registry state.
-		}
-		try {
 			(next.usage as { input: number }).input = 99;
 		} catch {
 			// A frozen input is also safe; it must not leak into registry state.
 		}
 		try {
-			(after.operational.waitingFor as string[]).push("snapshot-mutation");
+			(after.operational.usage as { input: number }).input = 88;
 		} catch {
 			// A frozen returned snapshot is also safe.
 		}
 		const current = registry.getSnapshot(["worker"])!;
-		expect(current.operational.pendingCorrelations).toEqual([]);
-		expect(current.operational.waitingFor).toEqual([]);
 		expect(current.operational.usage.input).toBe(0);
 	});
 

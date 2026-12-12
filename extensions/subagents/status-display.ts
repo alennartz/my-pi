@@ -56,9 +56,7 @@ export function stateDetail(status: AgentStatus): string {
 		case "running":
 			return status.lastActivity || "running";
 		case "waiting":
-			return status.waitingFor.length > 0
-				? `waiting → ${status.waitingFor.join(", ")}`
-				: "waiting for response";
+			return "waiting for a board mention";
 		case "errored": {
 			if (!status.lastError) {return "errored";}
 			const error = status.lastError.length > MAX_DETAIL_LENGTH
