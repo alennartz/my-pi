@@ -172,6 +172,32 @@ describe("quota provider lifecycle on a shared runtime", () => {
 		expect(footer(root)).toContain("$0/$10");
 	});
 
+	it("keeps the native catalog, auth and quota guard when a peer reattaches after refresh", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "quota-peer-refresh-"));
+		tempDirs.push(dir);
+		configureQuota(dir);
+		const modelsPath = join(dir, "models.json");
+		writeFileSync(modelsPath, JSON.stringify({ providers: { genetec: { modelOverrides: { "gen-model": { contextWindow: 4096 } } } } }));
+		const runtime = await ModelRuntime.create({
+			modelsPath, authPath: join(dir, "auth.json"), modelsStore: new InMemoryModelsStore(), refreshOnCreate: false,
+		});
+		const owner = new ModelRegistry(runtime);
+		owner.registerProvider(genetecProvider("native-key"));
+		await settleRuntime(runtime);
+		await createQuotaSession(owner, "owner", dir);
+		const peer = await createQuotaSession(new ModelRegistry(runtime), "peer", dir);
+		await settleRuntime(runtime);
+		await peer.events.get("agent_start")!({}, peer.ctx);
+		await settleRuntime(runtime);
+
+		const model = (await runtime.getAvailable("genetec")).find(candidate => candidate.id === "gen-model");
+		expect(model).toBeDefined();
+		expect(await runtime.getAuth(model!)).toMatchObject({ auth: { apiKey: "native-key" } });
+		const blocked = async () => runtime.getProvider("genetec")!.streamSimple(model!, { messages: [] }).result();
+		const error = await blocked().then(result => result.errorMessage, String);
+		expect(error).toMatch(/quota/i);
+	});
+
 	it("keeps shared providers and their quota checks after an adopting session shuts down", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "quota-shared-runtime-"));
 		tempDirs.push(dir);

@@ -258,13 +258,23 @@ type ProviderRegistry = ModelRegistry & {
 	getRegisteredProviderConfig?: (id: string) => ProviderConfig | undefined;
 };
 
-type AttachedProvider = {
-	effective: Provider;
-	original: Provider;
-	wrapper: Provider;
+type ProviderRegistration = {
 	nativeBase?: Provider;
 	providerConfig?: ProviderConfig;
 };
+
+type AttachedProvider = ProviderRegistration & {
+	effective: Provider;
+	original: Provider;
+	wrapper: Provider;
+};
+
+// Sessions have distinct registry facades but see the same registered wrapper.
+const wrapperRegistrations = new GlobalSlot<KeyedLookup<Provider, ProviderRegistration>>(
+	"my-pi.quota-wrapper-registrations",
+	(value): value is KeyedLookup<Provider, ProviderRegistration> => isKeyedLookup<Provider, ProviderRegistration>(value),
+	() => new WeakMap<Provider, ProviderRegistration>(),
+);
 
 /** The session identity this bridge reads. */
 type SessionIdentitySource = Pick<SessionManager, "getCwd" | "getSessionId">;
@@ -475,10 +485,11 @@ export default async function quotaProvidersExtension(pi: ExtensionAPI): Promise
 				previous = undefined;
 			}
 
-			const nativeBase = previous?.nativeBase ?? (
+			const registration = previous ?? (registeredNative && wrapperRegistrations.value().get(registeredNative));
+			const nativeBase = registration?.nativeBase ?? (
 				registeredNative && !isQuotaWrappedProvider(registeredNative) ? registeredNative : undefined
 			);
-			const providerConfig = previous?.providerConfig ?? registry.getRegisteredProviderConfig?.(record.id);
+			const providerConfig = registration?.providerConfig ?? registry.getRegisteredProviderConfig?.(record.id);
 			const original = previous?.original ?? unwrapQuotaProvider(nativeBase ?? registeredNative ?? provider);
 
 			// Keep one complete wrapper registered as the native base. Pi's provider
@@ -505,6 +516,7 @@ export default async function quotaProvidersExtension(pi: ExtensionAPI): Promise
 				provider = registry.getProvider(record.id) ?? fallback;
 			}
 
+			wrapperRegistrations.value().set(wrapper, { nativeBase, providerConfig });
 			attachedProviders.set(record.id, {
 				effective: provider,
 				original,

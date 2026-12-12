@@ -209,16 +209,15 @@ export function wrapProviderWithQuota(
 	const guardedStreamSimple = guardedStream(state, streamSimple, provider);
 
 	const target = Object.create(provider) as Provider;
-	publishWrapperState(provider, state);
-	publishWrapperState(target, state);
-
-	return new Proxy(target, {
+	const wrapped = new Proxy(target, {
 		get(wrapper, property) {
 			if (property === "streamSimple") {return guardedStreamSimple;}
 			if (typeof property !== "string" || !(property in provider)) {return undefined;}
 			return forwardProviderMember(provider, property as keyof Provider & string);
 		},
 	});
+	publishWrapperState(wrapped, state);
+	return wrapped;
 }
 
 /**
