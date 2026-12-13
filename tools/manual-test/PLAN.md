@@ -28,7 +28,7 @@ is awaiting results. Handle the interruption, collect final results, then
 tear down the children.
 
 For a nested team, verify the middle agent must choose `local` or
-`downstream` for reads and posts. While it waits with `board_wait({})`, mention
+`downstream` for reads and posts. While it waits with `wait({})`, mention
 it on one board. The other board should show no trace of the post.
 
 **Why:** Subagents are the foundation of every workflow phase that delegates
@@ -59,12 +59,12 @@ the parent pi agent.
 **What:** Use the `fork` tool to clone the parent's session into a child
 that inherits full conversation context and runs an independent task. Verify
 its assignment appears on the team board and its final result reaches the
-parent via `await_agents` or an idle notice.
+parent via `wait({ agents: "all" })` or an idle notice.
 
 **Why:** Fork is the divergent-exploration primitive used by skills that
 want a "fresh-eyes" review without losing the originating context.
 
-**Driver:** direct invocation of `fork`, `board_read`, and `await_agents`
+**Driver:** direct invocation of `fork`, `board_read`, and `wait({ agents: "all" })`
 from a parent with substantive conversation history.
 
 ### J4: Workflow pipeline phase

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Check } from "typebox/value";
 import type { AgentStatus } from "./agent-set.js";
 import type { AgentCompleteData } from "./messages.js";
-import { AwaitResultSchema, completionDataFor, formatUsageLine, isZeroUsage, lifecycleStatus, outputPreview, statusData } from './tool-results.js';
+import { WaitResultSchema, completionDataFor, formatUsageLine, isZeroUsage, lifecycleStatus, outputPreview, statusData } from './tool-results.js';
 import type { ManagerLookup } from './tool-results.js';
 
 function statusOf(overrides: Partial<AgentStatus> = {}): AgentStatus {
@@ -17,12 +17,12 @@ function statusOf(overrides: Partial<AgentStatus> = {}): AgentStatus {
 	};
 }
 
-describe("AwaitResultSchema", () => {
+describe("WaitResultSchema", () => {
 	it("declares optional interruption and public error fields", () => {
-		expect(Check(AwaitResultSchema, { agents: [] })).toBe(true);
-		expect(Check(AwaitResultSchema, { agents: [], interrupted: true, error: "Cannot wait" })).toBe(true);
-		expect(Check(AwaitResultSchema, { agents: [], interrupted: "true" })).toBe(false);
-		expect(Check(AwaitResultSchema, { agents: [], error: false })).toBe(false);
+		expect(Check(WaitResultSchema, { reason: "completed", agents: [] })).toBe(true);
+		expect(Check(WaitResultSchema, { reason: "completed", agents: [], interrupted: true, error: "Cannot wait" })).toBe(true);
+		expect(Check(WaitResultSchema, { reason: "completed", agents: [], interrupted: "true" })).toBe(false);
+		expect(Check(WaitResultSchema, { reason: "completed", agents: [], error: false })).toBe(false);
 	});
 });
 

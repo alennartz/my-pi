@@ -119,7 +119,7 @@ For each phase, spawn a single subagent using the `subagent` tool. Set the subag
 ```
 Read and follow the skill at `<resolved-absolute-path>` for topic `<topic>`.
 
-For clarification, use `board_post` on `local` to ask `@parent`. If blocked, use `board_wait({})` and check what woke you before continuing.
+For clarification, use `board_post` on `local` to ask `@parent`. If blocked, use `wait({})` and check what woke you before continuing.
 ```
 
 The skill-to-phase mapping:
@@ -138,9 +138,9 @@ The skill-to-phase mapping:
 
 ### Waiting and Handling Interrupts
 
-After spawning a subagent, call `await_agents` to wait for completion.
+After spawning a subagent, call `wait({ agents: "all" })` to wait for completion.
 
-A `<board_post>` mention interrupts the wait. If the wait reports a possible deadlock instead, read the downstream board to identify the blocker. Answer phase questions from the plan, architecture, or brainstorm; ask the user for decisions those artifacts don’t settle. Post the answer on `downstream`, mentioning the phase agent by ID to wake it. Resume `await_agents` if its result is still outstanding.
+A `<board_post>` mention interrupts the wait. If the wait reports a possible deadlock instead, read the downstream board to identify the blocker. Answer phase questions from the plan, architecture, or brainstorm; ask the user for decisions those artifacts don’t settle. Post the answer on `downstream`, mentioning the phase agent by ID to wake it. If its result is still outstanding, call `wait` again with that agent’s ID.
 
 ### MANDATORY: Transition Validation
 
@@ -162,7 +162,7 @@ When the plan contains `### Interaction Mocks`, the transition check validates e
 
 **If validation passes:** tear down the subagent and proceed to the next phase.
 
-**If validation fails:** the subagent stopped before finishing. Its last output will be visible to you — read it to understand why it stopped early. Use `board_post` on `downstream` to mention the same agent with the failed check and instructions to continue. Call `await_agents` again. Do **not** tear down and relaunch — the subagent still holds its full context and is better positioned to resume than a fresh agent starting from scratch.
+**If validation fails:** the subagent stopped before finishing. Its last output will be visible to you — read it to understand why it stopped early. Use `board_post` on `downstream` to mention the same agent with the failed check and instructions to continue. Call `wait({ agents: "all" })` again. Do **not** tear down and relaunch — the subagent still holds its full context and is better positioned to resume than a fresh agent starting from scratch.
 
 If the subagent repeatedly goes idle without passing validation (no progress between attempts), escalate to the user with a summary of what the subagent produced, what's missing, and why it appears stuck.
 

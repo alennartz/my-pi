@@ -35,7 +35,7 @@ export type SubagentCard = Omit<SubagentPresentation, "path">;
 
 export const SUBAGENT_CUSTOM_TYPE = "subagents";
 
-export const SUBAGENT_TOOL_NAMES = Object.freeze(["send", "respond", "await_agents", "subagent", "fork", "interrupt", "teardown", "resurrect", "board_read", "board_post", "board_wait"] as const);
+export const SUBAGENT_TOOL_NAMES = Object.freeze(["send", "respond", "wait", "await_agents", "subagent", "fork", "interrupt", "teardown", "resurrect", "board_read", "board_post", "board_wait"] as const);
 
 export type SubagentToolName = (typeof SUBAGENT_TOOL_NAMES)[number];
 
@@ -78,6 +78,7 @@ type BoardTool = Extract<SubagentToolName, `board_${string}`>;
 const TOOL_KINDS: Readonly<Record<Exclude<SubagentToolName, BoardTool>, SubagentOperationKind>> = Object.freeze({
 	send: "send",
 	respond: "respond",
+	wait: "await",
 	await_agents: "await",
 	subagent: "delegation",
 	fork: "delegation",
@@ -97,7 +98,9 @@ function presentToolCall(input: SubagentToolCallInput): SubagentPresentation | u
 		const owner = ownerPath(call.ownerPath);
 		const execution = asRecord(call.execution);
 		if (!owner || !execution) {return undefined;}
-		const name = call.toolName;
+		const agents = asRecord(call.args)?.agents;
+		const openWait = call.toolName === "wait" && (!agents || (Array.isArray(agents) && agents.length === 0));
+		const name = openWait ? "board_wait" : call.toolName;
 		const card = name === "board_read" || name === "board_post" || name === "board_wait"
 			? boardToolCard(input, name)
 			: toolCard(input, TOOL_KINDS[name]);

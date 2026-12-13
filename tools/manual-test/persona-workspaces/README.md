@@ -26,7 +26,7 @@ Root checks (fresh `pi --mode rpc` sessions; R5/R6 use two):
   (with `:<level>` thinking suffix; unsupported levels are checked against the
   model's effective capabilities), `tools` (exactly
   `resolveChildToolPolicy` normalization: `ask_user` dropped, `board_read`,
-  `board_post`, and `board_wait` included), `skills` filter, and unlisted
+  `board_post`, and `wait` included), `skills` filter, and unlisted
   skills' slash commands still loaded (the documented root-session limitation).
 - **R2 explicit-prompt** — `--system-prompt` outranks the ambient persona:
   nothing binds, nothing announces, the AGENTS.md stays ordinary project

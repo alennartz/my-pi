@@ -7,7 +7,7 @@
  * - Parent idle: one message starts a turn.
  * - Parent running: messages go out at the next turn boundary, as context
  *   for the next model request in the same run.
- * - Parent waiting in `await_agents`: the wait decides what it consumes.
+ * - Parent collecting child results with `wait`: the wait decides what it consumes.
  * - Parent run aborted: messages are appended without starting a turn
  *   (DR-072), so a stop stays a stop and nothing is lost.
  */

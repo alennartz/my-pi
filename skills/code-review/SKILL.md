@@ -30,7 +30,7 @@ The output is a findings file — not a conversation, not a fix. The review runs
 
 Sections 1 and 2 are independent — they both operate on the same plan and diff but neither needs the other's output. Spawn two subagents as a fan-out: the plan adherence pass on the `medium` model tier, the code correctness pass on the `frontier` tier (correctness is where weaker models miss real bugs, so it gets the strongest tier). Give each only the commit range and the plan file path — do not paste plan content, diff output, or file contents into the task strings. Each subagent runs `git diff <range>` itself, reads the plan, and reads changed files in full where the diff alone lacks context (e.g., a file with 2 lines changed in a 500-line module needs the full read; a new file is already fully visible in the diff). Ask for independent findings in each agent’s final text.
 
-Collect both results via idle notices or `await_agents`, then merge their findings into the final review document (section 3). Deduplicate if both flagged the same issue; preserve the more detailed write-up.
+Collect both results via idle notices or `wait({ agents: "all" })`, then merge their findings into the final review document (section 3). Deduplicate if both flagged the same issue; preserve the more detailed write-up.
 
 ### 1. Plan Adherence Pass
 

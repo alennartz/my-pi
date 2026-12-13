@@ -12,11 +12,10 @@ const ALL_TOOLS = [
 	"fork",
 	"board_read",
 	"board_post",
-	"board_wait",
 	"check_status",
 	"teardown",
 	"resurrect",
-	"await_agents",
+	"wait",
 	"interrupt",
 ];
 
@@ -57,9 +56,12 @@ describe("createSubagentsExtension root scope", () => {
 		expect(teardown!.prepareArguments({})).toEqual({});
 
 		// Optional arrays: empty array equals omission too.
-		const awaitAgents = tools.find((tool) => tool.name === "await_agents");
-		expect(awaitAgents).toBeDefined();
-		expect(awaitAgents!.prepareArguments({ agents: [] })).toEqual({});
+		const wait = tools.find((tool) => tool.name === "wait");
+		expect(wait).toBeDefined();
+		expect(wait!.prepareArguments({ agents: [] })).toEqual({});
+		expect(Check(wait.parameters, { agents: "all" })).toBe(true);
+		expect(Check(wait.parameters, { agents: ["worker"] })).toBe(true);
+		expect(Check(wait.parameters, { agents: "worker" })).toBe(false);
 
 		// Nested optional item fields are cleaned as well.
 		const subagent = tools.find((tool) => tool.name === "subagent");
@@ -78,9 +80,9 @@ describe("createSubagentsExtension root scope", () => {
 		const tools = pi.registerTool.mock.calls.map(([tool]) => tool);
 		const names = tools.map((tool) => tool.name);
 		expect(sortedNames(names)).toEqual(sortedNames(ALL_TOOLS));
-		const awaitAgents = tools.find((tool) => tool.name === "await_agents");
-		expect(Check(awaitAgents.outputSchema, { agents: [], interrupted: true, error: "Cannot wait" })).toBe(true);
-		expect(Check(awaitAgents.outputSchema, { agents: [], interrupted: "true" })).toBe(false);
+		const wait = tools.find((tool) => tool.name === "wait");
+		expect(Check(wait.outputSchema, { reason: "refused", agents: [], interrupted: true, error: "Cannot wait" })).toBe(true);
+		expect(Check(wait.outputSchema, { reason: "refused", agents: [], interrupted: "true" })).toBe(false);
 	});
 
 	it("waits for session_start instead of constructing state early", async () => {
@@ -107,7 +109,7 @@ describe("createSubagentsExtension root scope", () => {
 		await createSubagentsExtension({ kind: "root" })(pi as any);
 		const tools = pi.registerTool.mock.calls.map(([tool]) => tool);
 
-		for (const name of ["subagent", "fork", "resurrect", "board_post", "board_wait"]) {
+		for (const name of ["subagent", "fork", "resurrect", "board_post", "wait"]) {
 			expect(tools.find((tool) => tool.name === name)?.executionMode).toBe("sequential");
 		}
 	});

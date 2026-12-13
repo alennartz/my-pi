@@ -3,8 +3,6 @@ import { Type } from "typebox";
 import { registerLooseTool } from "../../lib/tool-args.ts";
 import { truncateForModel } from "../../lib/truncate.ts";
 import type { BoardPort } from "./team-board.js";
-import type { BoardWake } from "./notification-queue.js";
-import { waitExplanation } from "./tree-waits.js";
 
 const board = Type.String({
 	enum: ["local", "downstream"],
@@ -37,7 +35,6 @@ async function result<T>(data: T) {
 export function registerBoardTools(
 	pi: ExtensionAPI,
 	getTeams: (signal?: AbortSignal) => Promise<Teams>,
-	wait: (signal?: AbortSignal) => Promise<BoardWake>,
 ): void {
 	registerLooseTool(pi, {
 		name: "board_read",
@@ -82,23 +79,6 @@ export function registerBoardTools(
 			const { name, port } = select(await getTeams(signal), params.board);
 			signal?.throwIfAborted();
 			return result({ board: name, post: port.post(params.message) });
-		},
-	});
-	pi.registerTool({
-		name: "board_wait",
-		label: "Wait for a mention",
-		exposure: "model-only",
-		executionMode: "sequential",
-		promptSnippet: "Pause unfinished work until a teammate replies or mentions you.",
-		promptGuidelines: ["When only a child's final result is needed, use await_agents instead of board_wait."],
-		description: "Waits indefinitely for a mention on either board or a child notice, which follows the tool result. If the last active descendant starts waiting, you wake to check for a deadlock. The root cannot wait with no active descendants.",
-		parameters: Type.Object({}),
-		execute: async (_id, _params, signal) => {
-			const teams = await getTeams(signal);
-			if (!teams.local && !teams.downstream) {throw new Error("No team board to wait on.");}
-			const reason = await wait(signal);
-			const text = reason === "notice" ? "A notice follows this result." : waitExplanation(reason);
-			return { content: [{ type: "text", text }], details: { reason }, isError: reason === "refused" };
 		},
 	});
 }

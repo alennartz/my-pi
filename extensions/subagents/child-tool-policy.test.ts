@@ -24,18 +24,18 @@ describe("resolveChildToolPolicy", () => {
 	it("normalizes persona tools into one authoritative, deduplicated SDK allowlist", () => {
 		expectExactStableAllowlist({
 			kind: "persona",
-			tools: ["read", "send", "respond", "send", "ask_user"],
-		}, ["read", "board_read", "board_post", "board_wait"]);
+			tools: ["read", "send", "respond", "send", "ask_user", "await_agents", "board_wait", "wait"],
+		}, ["read", "board_read", "board_post", "wait"]);
 	});
 
 	it("keeps an empty persona restriction operational with only team board tools", () => {
-		expectExactStableAllowlist({ kind: "persona", tools: [] }, ["board_read", "board_post", "board_wait"]);
+		expectExactStableAllowlist({ kind: "persona", tools: [] }, ["board_read", "board_post", "wait"]);
 	});
 
 	it("preserves exactly the active extension and built-in fork tools while adding team board tools", () => {
 		expectExactStableAllowlist({
 			kind: "fork",
 			parentActiveTools: ["read", "mcp__external__custom", "send", "ask_user", "send"],
-		}, ["read", "mcp__external__custom", "board_read", "board_post", "board_wait"]);
+		}, ["read", "mcp__external__custom", "board_read", "board_post", "wait"]);
 	});
 });

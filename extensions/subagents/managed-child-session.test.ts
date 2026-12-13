@@ -238,7 +238,7 @@ function makeConfig(
 		},
 		modelRef: "provider/model:xhigh",
 		toolPolicy: {
-			allowedTools: ["read", "board_read", "board_post", "board_wait"],
+			allowedTools: ["read", "board_read", "board_post", "wait"],
 			excludeTools: undefined,
 		},
 		skillPaths: ["/repo/skills/debugging/SKILL.md"],
@@ -331,7 +331,7 @@ describe("createManagedChildSession construction", () => {
 			{
 				path: ["researcher", "worker"],
 				toolPolicy: {
-					allowedTools: ["read", "board_read", "board_post", "board_wait"],
+					allowedTools: ["read", "board_read", "board_post", "wait"],
 					excludeTools: undefined,
 				},
 			},
@@ -359,7 +359,7 @@ describe("createManagedChildSession construction", () => {
 		const sessionOptions = sdk.state.sessionArgs[0];
 		expect(sessionOptions).toMatchObject({
 			model: { provider: "provider", id: "model" },
-			tools: ["read", "board_read", "board_post", "board_wait"],
+			tools: ["read", "board_read", "board_post", "wait"],
 			thinkingLevel: "xhigh",
 		});
 		expect(sessionOptions.excludeTools).toBeUndefined();

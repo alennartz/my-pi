@@ -34,7 +34,7 @@ For specialist review, give each reviewer the same artifact and requirements but
 
 **Topology:** post one question on the downstream board, mentioning each specialist. Ask for answers as final text to keep opinions independent.
 
-**Completion:** the parent collects each result with `await_agents` or idle notices and compares the perspectives.
+**Completion:** the parent collects each result with `wait({ agents: "all" })` or idle notices and compares the perspectives.
 
 ## Persistent Specialists
 

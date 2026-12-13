@@ -3,11 +3,11 @@ import type { AgentSessionRegistry } from "./agent-session-registry.js";
 
 export type WaitBlocker = "refused" | "stalled";
 
-export function waitExplanation(reason: WaitBlocker): string {
-	const problem = reason === "refused"
-		? "Cannot wait: no agent in your tree is working."
-		: "Possible deadlock: no one in your subtree is working.";
-	return `${problem} Use board_read on downstream to check for blockers. Mention whoever can resume work, or finish your turn.`;
+export function waitExplanation(reason: WaitBlocker, directed: boolean): string {
+	const problem = reason === "refused" ? "Cannot wait" : "Possible deadlock";
+	const scope = directed ? "the requested agents' subtrees" : "your subtree";
+	return `${problem}: no one in ${scope} is working. Read the downstream board and mention whoever can resume work, or finish your turn.`
+		+ (directed ? " If another branch can help, use wait without agents." : "");
 }
 
 /** Only suspended tools participate. An idle owner gets normal notices, never a deadlock wake-up. */
@@ -16,10 +16,16 @@ export class TreeWaits {
 
 	constructor(private readonly registry: AgentSessionRegistry) {}
 
-	park(path: AgentPath, interrupt: (reason: WaitBlocker) => void): () => void {
+	park(path: AgentPath, interrupt: (reason: WaitBlocker) => void, targets?: () => ReadonlySet<string>): () => void {
 		const key = JSON.stringify(path);
 		if (this.parked.has(key)) {throw new Error("A wait is already in progress.");}
-		if (path.length === 0 && !this.hasActiveDescendant(path)) {
+		const hasWork = () => {
+			const selected = targets?.();
+			return this.registry.listDescendants(path).some(({ path: descendant, operational }) =>
+				operational.state === "running" && (!selected || selected.has(descendant[path.length])),
+			);
+		};
+		if ((path.length === 0 || targets) && !hasWork()) {
 			interrupt("refused");
 			return () => {};
 		}
@@ -31,6 +37,7 @@ export class TreeWaits {
 			if (current?.state === "waiting") {this.registry.updateOperational(path, { ...current, state: "running" });}
 		};
 		const wake = () => {
+			if (hasWork()) {return;}
 			resume();
 			interrupt("stalled");
 		};
@@ -50,11 +57,6 @@ export class TreeWaits {
 	}
 
 	interruptIfInactive(path: AgentPath): void {
-		const wake = this.parked.get(JSON.stringify(path));
-		if (wake && !this.hasActiveDescendant(path)) {wake();}
-	}
-
-	private hasActiveDescendant(path: AgentPath): boolean {
-		return this.registry.listDescendants(path).some((node) => node.operational.state === "running");
+		this.parked.get(JSON.stringify(path))?.();
 	}
 }

@@ -56,7 +56,7 @@ Scan the working artifacts (brainstorm, plan, review, test review, manual-test, 
 
 ### 3. Wait for Background Agents
 
-When DR extraction is complete, use `await_agents` for any outstanding results. Review their output for sanity — the codemap should reflect the implementation changes, and docs should be accurate. If a background agent failed or produced incorrect output, redo that work yourself before proceeding.
+When DR extraction is complete, use `wait({ agents: "all" })` for any outstanding results. Review their output for sanity — the codemap should reflect the implementation changes, and docs should be accurate. If a background agent failed or produced incorrect output, redo that work yourself before proceeding.
 
 ### 4. Delete Working Artifacts
 

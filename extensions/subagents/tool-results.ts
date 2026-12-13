@@ -8,6 +8,7 @@
  */
 
 import { Type } from "typebox";
+import type { Static } from "typebox";
 import { formatTokenCount } from "./format.js";
 import type { AgentState, AgentStatus, AgentUsage } from "./agent-set.js";
 import { modelDisplayName } from "./status-display.js";
@@ -58,16 +59,14 @@ export const SpawnResultSchema = Type.Object({
 	agents: Type.Array(AgentRefSchema),
 });
 
-export type AwaitResultData = SpawnResultData & {
-	interrupted?: boolean;
-	error?: string;
-};
-
-export const AwaitResultSchema = Type.Object({
+export const WaitResultSchema = Type.Object({
+	reason: Type.Union([Type.Literal("notice"), Type.Literal("completed"), Type.Literal("stalled"), Type.Literal("refused")]),
 	agents: Type.Array(AgentRefSchema),
-	interrupted: Type.Optional(Type.Boolean({ description: "A board mention interrupted the wait" })),
+	interrupted: Type.Optional(Type.Boolean({ description: "The wait ended before collecting all requested results" })),
 	error: Type.Optional(Type.String({ description: "Public reason the wait could not continue" })),
 });
+
+export type WaitResultData = Static<typeof WaitResultSchema>;
 
 export type InterruptTargetData = {
 	path: string[];

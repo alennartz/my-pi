@@ -19,14 +19,14 @@ Everyone on the board can read every post. A mention selects whom to wake, not w
 - Use `@parent` for the board owner, and `@all` only when everyone needs to act. You never wake yourself.
 - Mention an idle agent by ID to give it more work. Omit mentions to record context quietly. Unknown handles reject the post; escape literal handles as `\@name`.
 
-Posting returns immediately. Continue independent work. If blocked, ask for a mention when the answer is ready, then call `board_wait({})`. It waits without a timeout. Check the mention or child notice that follows the result.
+Posting returns immediately. Continue independent work. If blocked, ask for a mention when the answer is ready, then call `wait({})`. It waits without a timeout. Check the mention or child notice that follows the result.
 
 ## Collect results
 
 Finish with your final text. It goes to your immediate parent automatically; don't post a second copy.
 
-As parent, collect results from idle notices and use `await_agents` for outstanding children. A queued `<board_post>` mention interrupts the wait. Handle it before waiting for missing results. Don't poll status or count a post as a completed task.
+For child results, use `wait({ agents: ["api", "tests"] })` for specific IDs or `wait({ agents: "all" })` for all current children. A queued `<board_post>` mention interrupts the wait. Keep partial results, handle the mention, then wait for only the missing IDs. Don't poll status or count a post as a completed task.
 
 ## Resolve a possible deadlock
 
-Either wait can return a warning instead of a notice when your subtree stops making progress. Keep any results already returned by `await_agents`. Read the downstream board and mention whoever can unblock the work. If you need help from upstream, mention `@parent` on the local board and wait again if necessary. At the root, resume work, ask the user for input, or finish your turn; waiting requires an active descendant.
+An open wait checks your whole subtree for activity. A directed wait checks only the outstanding children and their descendants. If `wait` reports a stall or refuses to block, keep any returned results. Read the downstream board and mention whoever can unblock the work. If you need help from upstream, mention `@parent` on the local board and use `wait({})` for a reply. At the root, resume work, ask the user for input, or finish your turn; waiting requires an active descendant.

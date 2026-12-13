@@ -242,7 +242,7 @@ function spawnPhase(sessionDir, workCwd) {
 			: "Reply with exactly the word ACK and nothing else, then stop.";
 		const spawnPrompt =
 			`Use the subagent tool to spawn exactly one agent with id 'worker' and task: '${workerTask}' ` +
-			"After the subagent tool returns, immediately end your turn. Do not call await_agents.";
+			"After the subagent tool returns, immediately end your turn. Do not call wait.";
 
 		attach(proc.stdout, (p) => {
 			if (p.type === "response" && p.command === "get_state") {

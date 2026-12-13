@@ -1436,7 +1436,7 @@ function spawnAcknowledgement(agents: AgentSpec[], restoring: boolean, firstStar
 		: firstStart
 			? `Agents spawned: ${count} (${ids.join(", ")}).`
 			: `Added ${count} (${ids.join(", ")}) to the existing active set.`;
-	return `${spawned} Results will arrive as notifications.\n\nUnless you were explicitly told to do other work after spawning, briefly tell the user what you spawned. Then:\n- If you have useful independent work to do in the meantime, do it.\n- If there is nothing else to do until an agent returns, call await_agents instead of ending your turn idle.\n- If the user might want you to take on other work while the agents run but you don't know what, ask them.`;
+	return `${spawned} Results will arrive as notifications.\n\nUnless you were explicitly told to do other work after spawning, briefly tell the user what you spawned. Then:\n- If you have useful independent work to do in the meantime, do it.\n- If there is nothing else to do until an agent returns, call wait with agents: "all" instead of ending your turn idle.\n- If the user might want you to take on other work while the agents run but you don't know what, ask them.`;
 }
 
 function summarizeArgs(args: Record<string, JsonValue>): string {

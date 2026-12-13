@@ -56,7 +56,7 @@ function textOf(content: unknown): string {
 	}).join("");
 }
 
-type BoardEntry = { source: "notice" | "board_read" | "board_post" | "board_wait"; text: string };
+type BoardEntry = { source: "notice" | "board_read" | "board_post" | "wait"; text: string };
 
 /** Check the native model-facing text independently of the cards. */
 function boardEntry(value: unknown): BoardEntry | undefined {
@@ -67,7 +67,7 @@ function boardEntry(value: unknown): BoardEntry | undefined {
 		return { source: "notice", text };
 	}
 	const name = message.toolName;
-	if (message.role === "toolResult" && (name === "board_read" || name === "board_post" || name === "board_wait")) {
+	if (message.role === "toolResult" && (name === "board_read" || name === "board_post" || (name === "wait" && record(message.details)?.reason !== undefined))) {
 		return { source: name, text };
 	}
 	return undefined;
@@ -570,7 +570,7 @@ function boundaryFixture(pi: ExtensionAPI): void {
 		await compaction.release.promise;
 		return { compaction: { summary: "Summary", firstKeptEntryId: preparation.firstKeptEntryId, tokensBefore: preparation.tokensBefore } };
 	});
-	pi.on("tool_result", (event) => rewriteAwait && event.toolName === "await_agents"
+	pi.on("tool_result", (event) => rewriteAwait && event.toolName === "wait"
 		? { content: [{ type: "text", text: "replacement content" }] }
 		: undefined);
 }
@@ -737,7 +737,7 @@ describe("subagent presenters round trip", () => {
 	it("keeps a child parked until a human mentions it, then delivers the result separately", async () => {
 		const root = await start();
 		model.childScripts.set("worker", ({ last }) => lastTextOf(last) === "check the build"
-			? calls(["board_wait", {}])
+			? calls(["wait", {}])
 			: fauxAssistantMessage("checked with approval"));
 		model.steps.set("spawn", SPAWN_WORKER);
 		await root.step("spawn");
@@ -753,7 +753,7 @@ describe("subagent presenters round trip", () => {
 
 		const worker = root.children.get("worker")!;
 		expect(worker.recorder.board).toMatchObject([
-			{ source: "board_wait" },
+			{ source: "wait" },
 			{ source: "notice", text: expect.stringContaining('<board_post board="local" from="user" sequence="3">') },
 		]);
 		expect(worker.recorder.board[1].text).toContain("@worker approved");
@@ -776,18 +776,18 @@ describe("subagent presenters round trip", () => {
 		const gate = deferred();
 		model.gates.set("worker", gate.promise);
 		model.steps.set("spawn", SPAWN_WORKER);
-		model.steps.set("wait", () => calls(["await_agents", { agents: ["worker"] }]));
+		model.steps.set("wait", () => calls(["wait", { agents: ["worker"] }]));
 		await root.step("spawn");
 		const waited = root.step("wait");
-		await waitFor(() => toolCard(root, "await_agents")?.state === "active"
-			&& (toolCard(root, "await_agents")?.data.result as { statuses?: unknown[] } | undefined)?.statuses?.length === 1);
+		await waitFor(() => toolCard(root, "wait")?.state === "active"
+			&& (toolCard(root, "wait")?.data.result as { statuses?: unknown[] } | undefined)?.statuses?.length === 1);
 		gate.resolve();
 		await waited;
 		await root.quiesce();
 
-		expect(historyOf(root, "await_agents").some((card) =>
+		expect(historyOf(root, "wait").some((card) =>
 			card.state === "active" && JSON.stringify(card.data.result).includes('"state":"running"'))).toBe(true);
-		expect(toolCard(root, "await_agents")).toMatchObject({
+		expect(toolCard(root, "wait")).toMatchObject({
 			state: "complete",
 			data: { result: { statuses: [expect.objectContaining({ path: ["worker"], state: "idle", output: "worker completed the task" })] } },
 		});
@@ -800,21 +800,21 @@ describe("subagent presenters round trip", () => {
 		const gate = deferred();
 		model.gates.set("worker", gate.promise);
 		model.childScripts.set("worker", ({ last }) => lastTextOf(last) === "check the build"
-			? calls(["board_wait", {}])
+			? calls(["wait", {}])
 			: fauxAssistantMessage("build checked"));
 		model.steps.set("spawn", SPAWN_WORKER);
-		model.steps.set("wait", () => calls(["await_agents", {}]));
+		model.steps.set("wait", () => calls(["wait", { agents: "all" }]));
 		model.steps.set("resume", () => calls(["board_post", { message: "@worker go ahead" }]));
 		await root.step("spawn");
 		const waiting = root.step("wait");
 		try {
-			await waitFor(() => toolCard(root, "await_agents")?.state === "active"
-				&& (toolCard(root, "await_agents")?.data.result as { statuses?: unknown[] })?.statuses?.length === 1);
+			await waitFor(() => toolCard(root, "wait")?.state === "active"
+				&& (toolCard(root, "wait")?.data.result as { statuses?: unknown[] })?.statuses?.length === 1);
 		} finally {
 			gate.resolve();
 		}
 		await waiting;
-		expect(toolCard(root, "await_agents")).toMatchObject({
+		expect(toolCard(root, "wait")).toMatchObject({
 			data: { result: { interrupted: true, error: expect.stringMatching(/deadlock/i), statuses: [{ path: ["worker"], state: "waiting" }] } },
 		});
 		expect(root.recorder.board).toEqual([]);
@@ -833,11 +833,11 @@ describe("subagent presenters round trip", () => {
 		const gate = deferred();
 		model.gates.set("worker", gate.promise);
 		model.steps.set("spawn", SPAWN_WORKER);
-		model.steps.set("wait", () => calls(["await_agents", { agents: ["worker"] }]));
+		model.steps.set("wait", () => calls(["wait", { agents: ["worker"] }]));
 		await root.step("spawn");
 		const waited = root.step("wait");
 		const progress = () => root.presenters.runningToolProgress({
-			sessionId: root.session.sessionId, toolCallId: lastCallId(root, "await_agents") ?? "",
+			sessionId: root.session.sessionId, toolCallId: lastCallId(root, "wait") ?? "",
 		});
 		try {
 			await waitFor(() => progress() !== undefined);
@@ -845,10 +845,10 @@ describe("subagent presenters round trip", () => {
 			const boards = root.provider.boards!;
 			const [{ boardId }] = boards.list();
 			await boards.post({ boardId, message: "@parent please review" });
-			await waitFor(() => toolCard(root, "await_agents")?.state === "complete");
+			await waitFor(() => toolCard(root, "wait")?.state === "complete");
 			await waited;
 			expect(progress()).toBeUndefined();
-			expect(toolCard(root, "await_agents")).toMatchObject({ data: { result: { interrupted: true } } });
+			expect(toolCard(root, "wait")).toMatchObject({ data: { result: { interrupted: true } } });
 			expect(root.recorder.board).toEqual([{ source: "notice", text: expect.stringContaining("@parent please review") }]);
 			expect(cardsOf(root.recorder.cards, "completion")).toEqual([]);
 		} finally {
@@ -915,7 +915,7 @@ describe("subagent presenters round trip", () => {
 	it("interrupts a board wait and still wakes the child on a later mention", async () => {
 		const root = await start();
 		model.childScripts.set("worker", ({ last }) => lastTextOf(last) === "check the build"
-			? calls(["board_wait", {}])
+			? calls(["wait", {}])
 			: fauxAssistantMessage("finished after restart"));
 		model.steps.set("spawn", SPAWN_WORKER);
 		model.steps.set("stop", () => calls(["interrupt", { agents: ["worker"] }]));
@@ -1340,7 +1340,7 @@ async function captureDelivery(channel: "notice" | "await") {
 	});
 	try {
 		if (channel === "await") {
-			model.steps.set("await-answer", () => calls(["await_agents", { agents: ["worker"] }]));
+			model.steps.set("await-answer", () => calls(["wait", { agents: ["worker"] }]));
 			const run = root.step("await-answer");
 			await waitFor(() => [...root.recorder.history.values()].some((history) =>
 				history.some((card) => card?.kind === "await" && card.data.operation === "await" && card.data.result.statuses.some((status) => status.state === "held"))));
@@ -1365,7 +1365,7 @@ async function captureDelivery(channel: "notice" | "await") {
 function committedAnswers(entries: readonly SessionEntry[]): string[] {
 	return entries.flatMap((entry) => {
 		if (entry.type === "custom_message" && entry.customType === "subagents" && hasReceipt(entry.details)) {return [textOf(entry.content)];}
-		if (entry.type === "message" && entry.message.role === "toolResult" && (entry.message.toolName === "await_agents" || entry.message.toolName === "teardown") && !entry.message.isError && hasReceipt(entry.message.details)) {
+		if (entry.type === "message" && entry.message.role === "toolResult" && (entry.message.toolName === "wait" || entry.message.toolName === "teardown") && !entry.message.isError && hasReceipt(entry.message.details)) {
 			return [textOf(entry.message.content)];
 		}
 		return [];
@@ -1590,7 +1590,7 @@ describe("settlement delivery at Pi boundaries", () => {
 		await root.provider.setHold({ ...worker, held: true });
 		childGate.resolve();
 		await waitFor(() => root.provider.snapshot().nodes[0]?.heldSettlement === "idle");
-		model.steps.set("await-answer", () => calls(["await_agents", { agents: ["worker"] }]));
+		model.steps.set("await-answer", () => calls(["wait", { agents: ["worker"] }]));
 		rewriteAwait = mode === "rewritten";
 		const run = root.step("await-answer");
 		await waitFor(() => [...root.recorder.history.values()].some((history) => history.some((card) =>
@@ -1599,7 +1599,7 @@ describe("settlement delivery at Pi boundaries", () => {
 		await run;
 		await root.quiesce();
 		const branch = root.session.sessionManager.getBranch();
-		const awaitTexts = branch.flatMap((entry) => entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolName === "await_agents"
+		const awaitTexts = branch.flatMap((entry) => entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolName === "wait"
 			? [textOf(entry.message.content)] : []);
 		const notices = branch.flatMap((entry) => entry.type === "custom_message" && entry.customType === "subagents" && hasReceipt(entry.details)
 			? [textOf(entry.content)] : []);
@@ -1636,7 +1636,7 @@ it("reports a released replacement through a wait that claims its queued notice,
 	model.steps.set("await", async () => {
 		awaitEntered.resolve();
 		await awaitGate.promise;
-		return calls(["await_agents", { agents: ["worker"] }]);
+		return calls(["wait", { agents: ["worker"] }]);
 	});
 	const run = root.step("await");
 	await awaitEntered.promise;
@@ -1646,7 +1646,7 @@ it("reports a released replacement through a wait that claims its queued notice,
 		awaitGate.resolve();
 		await run;
 	}
-	const card = toolCard(root, "await_agents");
+	const card = toolCard(root, "wait");
 	expect(card).toMatchObject({ data: { result: { statuses: [{ output: "replacement answer", replacedHeldResult: true }] } } });
 	expect(cardsOf(root.recorder.cards, "completion")).toHaveLength(0);
 });
@@ -1680,7 +1680,7 @@ it("holds a settled answer that is still queued for a running parent", async () 
 	expect(root.provider.snapshot().nodes[0]).toMatchObject({ held: true, heldSettlement: "idle" });
 });
 
-it("keeps a queued completion when a parallel await is rejected", async () => {
+it("collects each queued completion once when the same turn requests two waits", async () => {
 	const root = await start();
 	const firstGate = deferred();
 	const secondGate = deferred();
@@ -1693,7 +1693,7 @@ it("keeps a queued completion when a parallel await is rejected", async () => {
 	model.steps.set("wait-two", async () => {
 		rootEntered.resolve();
 		await rootGate.promise;
-		return calls(["await_agents", { agents: ["first"] }], ["await_agents", { agents: ["second"] }]);
+		return calls(["wait", { agents: ["first"] }], ["wait", { agents: ["second"] }]);
 	});
 	const run = root.step("wait-two");
 	await rootEntered.promise;
@@ -1702,7 +1702,6 @@ it("keeps a queued completion when a parallel await is rejected", async () => {
 		await waitFor(() => root.provider.snapshot().nodes.find((node) => node.path[0] === "second")?.state === "idle");
 		rootGate.resolve();
 		await waitFor(() => root.recorder.cards.size >= 3);
-		await sleep(30);
 	} finally {
 		rootGate.resolve();
 		firstGate.resolve();
@@ -1710,8 +1709,11 @@ it("keeps a queued completion when a parallel await is rejected", async () => {
 	}
 	await root.quiesce();
 	const waitCards = cardsOf(root.recorder.cards, "await");
-	expect(waitCards.find((card) => card.state === "error")).toMatchObject({ data: { result: { error: "Another await_agents call is already active." } } });
-	expect(cardsOf(root.recorder.cards, "completion").map((card) => card.data.operation === "completion" ? card.data.result.path : [])).toContainEqual(["second"]);
+	expect(waitCards).toMatchObject([
+		{ state: "complete", data: { result: { statuses: [{ path: ["first"], state: "idle" }] } } },
+		{ state: "complete", data: { result: { statuses: [{ path: ["second"], state: "idle" }] } } },
+	]);
+	expect(cardsOf(root.recorder.cards, "completion")).toEqual([]);
 });
 
 it("does not report a stop for a run the stop never cancelled", async () => {
@@ -1733,8 +1735,8 @@ it("does not report a stop for a run the stop never cancelled", async () => {
 	}
 	expect(stop).toBeDefined();
 	expect(cardsOf(root.recorder.cards, "completion")).toHaveLength(2);
-	model.steps.set("await", () => calls(["await_agents", { agents: ["worker"] }]));
+	model.steps.set("await", () => calls(["wait", { agents: ["worker"] }]));
 	await root.step("await");
-	expect(toolCard(root, "await_agents")).toMatchObject({ data: { result: { statuses: [{ state: "idle", output: "real un-aborted response" }] } } });
+	expect(toolCard(root, "wait")).toMatchObject({ data: { result: { statuses: [{ state: "idle", output: "real un-aborted response" }] } } });
 });
 });

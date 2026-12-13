@@ -183,7 +183,7 @@ describe("managed child built-in extensions", () => {
 		expect(child.session.extensionRunner.getCommand("mcp")).toBeDefined();
 		await waitForTool(child, "mcp__canvas__paint");
 		await waitForTool(child, "mcp__canvas__locate");
-		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["codemode", "tool_search", "board_read", "board_post", "board_wait"]));
+		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["codemode", "tool_search", "board_read", "board_post", "wait"]));
 		expect(child.session.getActiveToolNames()).not.toContain("ask_user");
 
 		const model = child.session.modelRuntime.getModel("mock", "mock");
@@ -208,7 +208,7 @@ describe("managed child built-in extensions", () => {
 		await child.runtime.newSession();
 		expect(child.session).not.toBe(previousSession);
 		await waitForTool(child, "mcp__canvas__paint");
-		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["codemode", "board_read", "board_post", "board_wait"]));
+		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["codemode", "board_read", "board_post", "wait"]));
 	}, 30_000);
 
 	it("loads MCP servers from agent and trusted project configuration", async () => {
@@ -259,7 +259,7 @@ describe("managed child built-in extensions", () => {
 		});
 		expect(child.session.extensionRunner.getCommand("mcp")).toBeDefined();
 		await waitForTool(child, "mcp__canvas__paint");
-		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["read", "board_read", "board_post", "board_wait"]));
+		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["read", "board_read", "board_post", "wait"]));
 		for (const name of ["codemode", "tool_search", "ask_user", "mcp__canvas__paint"]) {
 			expect(child.session.getActiveToolNames()).not.toContain(name);
 		}
@@ -277,7 +277,7 @@ describe("managed child built-in extensions", () => {
 		});
 		expect(child.session.extensionRunner.getCommand("mcp")).toBeDefined();
 		await waitForTool(child, "mcp__canvas__paint");
-		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["read", "board_read", "board_post", "board_wait", "mcp__canvas__paint"]));
+		expect(child.session.getActiveToolNames()).toEqual(expect.arrayContaining(["read", "board_read", "board_post", "wait", "mcp__canvas__paint"]));
 		for (const name of ["codemode", "tool_search", "ask_user", "mcp__canvas__locate"]) {
 			expect(child.session.getActiveToolNames()).not.toContain(name);
 		}

@@ -18,8 +18,8 @@ register them here.
 ### Direct tool driver (no separate file)
 
 **Purpose:** Drive the subagents extension's tool surface
-(`subagent`, `fork`, `board_read`, `board_post`, `board_wait`, `teardown`,
-`resurrect`, `await_agents`, `interrupt`) from a parent pi process with
+(`subagent`, `fork`, `board_read`, `board_post`, `wait`, `teardown`,
+`resurrect`, `interrupt`) from a parent pi process with
 this package loaded.
 
 **Invocation:** Inside a pi session where this package is installed (or run
@@ -30,7 +30,7 @@ parent's transcript captures tool results and notices verbatim.
 **Inputs:** tool calls and their arguments.
 
 **Outputs:** Board history and membership, `<board_post>` mention notices,
-child results from `await_agents` or `<agent_idle>`, teardown reports, and
+child results from `wait({ agents: "all" })` or `<agent_idle>`, teardown reports, and
 errors.
 
 **Prerequisites:** A pi process with the subagents extension loaded

@@ -20,8 +20,8 @@ import { randomUUID } from "node:crypto";
 import { settlementReceiptDetails, settlementReceipts } from "./settlement-receipts.js";
 import { truncateForModel, truncateMiddle } from "../../lib/truncate.ts";
 
-/** What `await_agents` reports. */
-export type AwaitReport = Readonly<{
+export type WaitReport = Readonly<{
+	reason: BoardWake | "completed";
 	text: string;
 	statuses: readonly SubagentAgentStatus[];
 	interrupted: boolean;
@@ -135,10 +135,6 @@ export class TurnCoordinator {
 		this.resultWait?.interrupt();
 	}
 
-	waitForBoard(signal?: AbortSignal): Promise<BoardWake> {
-		return this.queue.waitForNotice((wake) => this.park(wake), signal);
-	}
-
 	deliverRemoval(ref: ChildRef, content: string, card: SubagentCard, ids: readonly string[]): void {
 		this.deliver([{ kind: "notice", content, card, ...(ids.length > 0 ? { settles: { ref, ids } } : undefined) }], "park");
 		this.checkRemainingWait("removed");
@@ -203,13 +199,16 @@ export class TurnCoordinator {
 
 	// Waits.
 
-	private park(wake: (reason: WaitBlocker) => void): () => void {
+	private park(wake: (reason: WaitBlocker) => void, wait?: ChildWait): () => void {
 		if (!this.bound) {throw new Error("Turn coordinator is not bound to a manager");}
-		return this.bound.registry.waits.park(this.bound.path, wake);
+		const targets = wait && (() => new Set(wait.statuses()
+			.filter(({ state }) => state === "waiting" || state === "running")
+			.flatMap(({ path }) => path.slice(-1))));
+		return this.bound.registry.waits.park(this.bound.path, wake, targets);
 	}
 
 	// Partial awaits can outlive the last working sibling. A user stop or
-	// removal also bypasses the notice that normally ends a root board_wait.
+	// removal also bypasses the notice that normally ends an open root wait.
 	private checkRemainingWait(state: Settlement["state"] | "removed"): void {
 		if (!this.bound) {return;}
 		const { registry, path } = this.bound;
@@ -219,14 +218,20 @@ export class TurnCoordinator {
 		if (blocked) {registry.waits.interruptIfInactive(path);}
 	}
 
-	async awaitAgents(
-		ids: readonly string[],
+	async wait(
+		ids: readonly string[] | undefined,
 		signal: AbortSignal | undefined,
 		onProgress: (statuses: readonly SubagentAgentStatus[]) => void,
-	): Promise<AwaitReport> {
+	): Promise<WaitReport> {
+		if (!ids) {
+			const reason = await this.queue.waitForNotice((wake) => this.park(wake), signal);
+			const error = reason === "notice" ? undefined : waitExplanation(reason, false);
+			return { reason, text: error ?? "A notice follows this result.", statuses: [], interrupted: false, error };
+		}
 		const manager = this.manager();
 		if (this.queue.hasMessages()) {
 			return {
+				reason: "notice",
 				text: "A message reached you before this wait began. It follows this result; read it before you wait again.",
 				statuses: this.currentStatuses(ids),
 				interrupted: true,
@@ -248,7 +253,7 @@ export class TurnCoordinator {
 		try {
 			// Already settled results and user-held answers don't depend on a running agent.
 			const resume = initial.some(({ state }) => state === "running" || state === "waiting")
-				? this.park((reason) => wait.interrupt(waitExplanation(reason)))
+				? this.park((reason) => wait.interrupt(reason), wait)
 				: undefined;
 			const result = await wait.result.finally(resume);
 			const lines = result.statuses.map((status) => serializeAwaitStatus({
@@ -259,16 +264,18 @@ export class TurnCoordinator {
 				...(status.sessionId !== undefined ? { sessionId: status.sessionId } : undefined),
 				...(status.replacedHeldResult ? { replaced: true } : undefined),
 			}));
-			if (result.interrupted) {lines.unshift(result.error ?? "Wait interrupted: a message reached you. It follows this result.");}
+			const error = result.blocker && waitExplanation(result.blocker, true);
+			if (result.interrupted) {lines.unshift(error ?? "Wait interrupted: a message reached you. It follows this result.");}
 			this.awaitingReceipt ||= result.receipts.length > 0;
 			const text = lines.join("\n");
 			const bounded = await truncateForModel(text);
 			if (signal?.aborted) {throw new Error("Wait cancelled.");}
 			return {
+				reason: result.blocker ?? (result.interrupted ? "notice" : "completed"),
 				text: bounded.truncated && !bounded.fullOutputPath ? text : bounded.text,
 				statuses: result.statuses,
 				interrupted: result.interrupted,
-				error: result.error,
+				error,
 				receipts: result.receipts,
 			};
 		} finally {

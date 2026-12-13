@@ -512,22 +512,30 @@ excluding the author. Put a mention at the start or after whitespace. Unknown
 mentions reject the whole post; use `\@` for a literal handle. Pimote users
 post as `user`, not as a mentionable agent.
 
-Posting does not wait for an answer. The model-only `board_wait({})` waits
-without a timeout for a mention on either board or a child notice. Mentions
-arrive as queued `<board_post>` notices and interrupt `await_agents`. Final text
-goes to the immediate parent through an idle notice or `await_agents`, not to
-the board.
+Posting does not wait for an answer. The model-only `wait` tool has no timeout:
+
+- `wait({})` pauses until the next mention on either board or a child notice.
+  The notice follows the tool result. A leaf can wait for a teammate this way.
+- `wait({ agents: ["api", "tests"] })` collects results from those children.
+- `wait({ agents: "all" })` collects results from every current direct child,
+  including children that already finished. Later spawns do not join this wait.
+
+A mention interrupts any wait. A child result is delivered through the wait
+that collects it or as an idle notice, not posted to the board. When interrupted,
+keep partial results and wait again only for outstanding children.
 
 If the last active descendant starts waiting, the nearest already-waiting
-coordinator wakes to check for a deadlock. Work in another branch does not
-prevent this local check. A non-root coordinator can wait again for help
-from upstream; its decision can wake its own parent. The root cannot start
-a wait for agent activity when no descendant is working. It can still collect
-completed results, wait for a user-held answer, or end its turn.
+coordinator checks for a possible deadlock. An open wait considers the whole
+subtree. A directed wait considers only the outstanding children's subtrees,
+so unrelated work cannot mask a stall. If the selected agents need outside
+help, mention the right teammate or use `wait({})` to wait more broadly.
+A non-root coordinator can wait for upstream help even with no active
+descendants. The root can collect completed results or a user-held answer,
+but it cannot wait for agent activity when nobody is working.
 
-Child and workspace persona tool allowlists exclude `ask_user` and include
-`board_read`, `board_post`, and `board_wait` automatically. Legacy `send` and
-`respond` entries are ignored.
+Child and workspace persona allowlists exclude `ask_user` and include
+`board_read`, `board_post`, and `wait` automatically. Legacy `send`, `respond`,
+`board_wait`, and `await_agents` entries are ignored.
 
 ## Web tools
 
@@ -582,7 +590,7 @@ Closing the connection does not guarantee that detached remote jobs stop.
 These extensions are configured through their commands or tool calls rather
 than files:
 
-- `subagents`: use `subagent`, `fork`, `await_agents`, `interrupt`, `resurrect`,
+- `subagents`: use `subagent`, `fork`, `wait`, `interrupt`, `resurrect`,
   and related tools. See [Team boards](#team-boards) for coordination.
   Child sessions bind extensions in print mode without a UI context, so
   `ctx.hasUI` is false and Pi supplies no-op UI methods. Children load Pi's
@@ -592,13 +600,13 @@ than files:
   Persona and fork tool policies remain in effect. Child tool policies allow
   `model-only` tools unless a separate policy excludes them. In Pimote, one provider per root supplies
   the hierarchy, controls, and views that borrow existing child sessions.
-  Opening, closing, or reconnecting a view does not affect `await_agents`.
+  Opening, closing, or reconnecting a view does not affect `wait`.
   Use the child's Hold control to keep its result from the parent. The hold
   survives a restart. Release it to deliver the result. A hold cannot withdraw a
   result already offered to Pi. Holds do not block board posts or mentions.
 
   Pending results also survive a restart. Delivery commits when a notice or
-  successful `await_agents` result reaches the parent's transcript branch.
+  successful `wait` result reaches the parent's transcript branch.
   Restore keeps each child's result order, not an order across children. A
   teardown report can preview nested results without delivering them to their
   original parents. If a direct teardown report does not reach the transcript

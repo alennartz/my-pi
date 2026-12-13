@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { SubagentAgentStatus, SubagentSettlementState, SubagentState, SubagentUsage } from "@pimote/sdk/subagents";
 import type { AgentPath } from "./agent-path.js";
+import type { WaitBlocker } from "./tree-waits.js";
 import { required } from "../../lib/required.ts";
 
 export type ChildRef = Readonly<{ path: AgentPath; incarnation: string }>;
@@ -29,7 +30,7 @@ export interface SettlementLedgerHost {
 
 export type WaitResult = Readonly<{
 	interrupted: boolean;
-	error?: string;
+	blocker?: WaitBlocker;
 	statuses: readonly SubagentAgentStatus[];
 	/** Pending settlements this result reports in model-facing text. */
 	receipts: readonly string[];
@@ -40,7 +41,7 @@ export type RemovalAnswers = Readonly<{ answers: readonly Settlement[]; receipts
 export interface ChildWait {
 	readonly result: Promise<WaitResult>;
 	statuses(): readonly SubagentAgentStatus[];
-	interrupt(error?: string): void;
+	interrupt(blocker?: WaitBlocker): void;
 	cancel(): void;
 	onChange(listener: () => void): () => void;
 }
@@ -189,7 +190,7 @@ export class SettlementLedger {
 	}
 
 	wait(refs: readonly ChildRef[]): ChildWait {
-		if (this.active) {throw new Error("Another await_agents call is already active.");}
+		if (this.active) {throw new Error("Another wait is already active.");}
 		for (const ref of refs) {
 			const record = this.records.get(refKey(ref));
 			if (record) {this.withdraw(record);}
@@ -393,8 +394,8 @@ class ActiveWait implements ChildWait {
 		for (const listener of Array.from(this.listeners)) {listener();}
 	}
 
-	interrupt(error?: string): void {
-		if (!this.done) {this.finish(true, this.entries(), error);}
+	interrupt(blocker?: WaitBlocker): void {
+		if (!this.done) {this.finish(true, this.entries(), blocker);}
 	}
 
 	cancel(): void {
@@ -412,12 +413,12 @@ class ActiveWait implements ChildWait {
 		});
 	}
 
-	private finish(interrupted: boolean, entries: readonly WaitEntry[], error?: string): void {
+	private finish(interrupted: boolean, entries: readonly WaitEntry[], blocker?: WaitBlocker): void {
 		this.done = true;
 		this.listeners.clear();
 		const result: WaitResult = {
 			interrupted,
-			...(error && { error }),
+			...(blocker && { blocker }),
 			statuses: entries.map((entry) => entry.status),
 			receipts: entries.flatMap((entry) => entry.receipts ?? []),
 		};

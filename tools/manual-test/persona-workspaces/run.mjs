@@ -314,7 +314,7 @@ function toolsOf(p) {
 		.sort((a, b) => a.localeCompare(b));
 }
 function hasPersonaTools(actual, ...declared) {
-	return isDeepStrictEqual(actual, [...declared, "board_read", "board_post", "board_wait"].sort((a, b) => a.localeCompare(b)));
+	return isDeepStrictEqual(actual, [...declared, "board_read", "board_post", "wait"].sort((a, b) => a.localeCompare(b)));
 }
 function payloads(probeOut) {
 	return readNdjson(probeOut).map((p) => ({ raw: p, sys: systemOf(p), tools: toolsOf(p) }));
@@ -513,7 +513,7 @@ function makeFxFixture(root) {
 	return dir;
 }
 
-const FULL_TOOL_V1 = "read, bash, subagent, fork, await_agents, teardown, resurrect";
+const FULL_TOOL_V1 = "read, bash, subagent, fork, teardown, resurrect";
 
 // checks
 
@@ -893,7 +893,7 @@ async function D2(root, agentDir, probeOut) {
 			"Do exactly the following tool calls in order, then end your turn. Do not narrate. " +
 				"1. Call the subagent tool with agents set to a single-element list: " +
 				`id 'zeta-child', persona 'zeta', model '${CFG.raw}', task 'Reply with exactly the word ACK and nothing else, then stop.' ` +
-				"2. Call await_agents for 'zeta-child' unless its result has already arrived. " +
+				"2. Call wait with agents: [\"zeta-child\"] unless its result has already arrived. " +
 				"3. Call the teardown tool with agent 'zeta-child'.",
 		);
 		const teardown = s.toolResults("teardown").at(-1);

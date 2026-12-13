@@ -40,8 +40,8 @@ import { activityPreview } from "./format.js";
 import { formatOverrideNote } from "./tool-result.js";
 import { truncateForModel } from "../../lib/truncate.ts";
 import { required } from "../../lib/required.ts";
-import { formatUsageLine, statusData, AwaitResultSchema, InterruptResultSchema, ModelsResultSchema, ResurrectResultSchema, SpawnResultSchema, StatusResultSchema, TeardownResultSchema } from './tool-results.js';
-import type { AwaitResultData, InterruptResultData, ModelsResultData, ResurrectResultData, SpawnResultData, StatusResultData, TeardownResultData } from './tool-results.js';
+import { formatUsageLine, statusData, WaitResultSchema, InterruptResultSchema, ModelsResultSchema, ResurrectResultSchema, SpawnResultSchema, StatusResultSchema, TeardownResultSchema } from './tool-results.js';
+import type { WaitResultData, InterruptResultData, ModelsResultData, ResurrectResultData, SpawnResultData, StatusResultData, TeardownResultData } from './tool-results.js';
 import { loadWorkspacePersona } from "../persona-workspaces/declaration.ts";
 import { TIERS_UNCONFIGURED_MESSAGE, loadTierConfig, resolveDeclaredModelRef, renderTierTable, stripThinkingSuffix } from './model-tiers.js';
 import type { TierConfig } from './model-tiers.js';
@@ -954,13 +954,13 @@ class SubagentSessionOwner {
 			label: "Subagents",
 			exposure: "direct",
 			outputSchema: SpawnResultSchema,
-			description: "Spawn child agents that run in separate context windows. Children inherit the parent model and cwd unless an agent sets them. Results arrive later as notifications; use await_agents to wait.",
+			description: "Spawn child agents that run in separate context windows. Children inherit the parent model and cwd unless an agent sets them. Results arrive later as notifications or through wait.",
 			promptSnippet: "Delegate work to child agents with separate context windows.",
 			promptGuidelines: [
 				"Before calling subagent, confirm a concrete delegation case: context relief from a long investigation, two or more independent deliverables, a distinct specialist or tool scope, or an explicit user request, and complete short, single-threaded work directly when no case applies.",
 				"Leave model unset unless the task or the user needs a specific model.",
 				"Call subagent again to add agents to a running set. New agents join the running infrastructure.",
-				"After a subagent call, do not repeat the delegated work. Use await_agents when completion is required.",
+				"After a subagent call, do not repeat the delegated work. To collect all child results, call wait with agents set to \"all\".",
 				"Prefer `subagent` over `fork` when the work needs multiple coordinated agents, specialized agents, or a clean slate. Prefer `fork` when you want a copy of your current session context to explore a side quest without bloating your primary context.",
 				"Read the orchestrating-agents skill before splitting work across subagents.",
 			],
@@ -992,7 +992,7 @@ class SubagentSessionOwner {
 				local: this.scope.kind === "child" ? this.scope.uplink : undefined,
 				downstream: manager.board.available ? manager.board.parent : undefined,
 			};
-		}, (signal) => this.turns.waitForBoard(signal));
+		});
 
 		registerLooseTool(this.pi, {
 			name: "check_status",
@@ -1031,14 +1031,15 @@ class SubagentSessionOwner {
 		});
 
 		registerLooseTool(this.pi, {
-			name: "await_agents",
-			label: "Await Agents",
-			exposure: "direct",
-			outputSchema: AwaitResultSchema,
-			description: "Returns child results, optionally limited to named agents. A mention or possible deadlock interrupts the wait with current statuses; error explains a stalled or refused wait.",
-			promptSnippet: "Wait for delegated results rather than polling status.",
-			parameters: AwaitParamsSchema,
-			execute: async (toolCallId, params, signal, onUpdate) => this.runCardTool(toolCallId, signal, onUpdate, (progress) => this.awaitAgents(params, signal, progress)),
+			name: "wait",
+			label: "Wait",
+			exposure: "model-only",
+			executionMode: "sequential",
+			outputSchema: WaitResultSchema,
+			description: "Waits without a timeout; reason is notice, completed, stalled or refused. Mentions on either board interrupt any wait and follow the result. Child waits return agents with results so far, interrupted if incomplete, and error for a possible deadlock or unsatisfiable wait.",
+			promptSnippet: "Pause for a teammate's reply or collect child results without polling.",
+			parameters: WaitParamsSchema,
+			execute: async (toolCallId, params, signal, onUpdate) => this.runCardTool(toolCallId, signal, onUpdate, (progress) => this.wait(params, signal, progress)),
 		});
 
 		registerLooseTool(this.pi, {
@@ -1446,19 +1447,20 @@ class SubagentSessionOwner {
 		return { ...cardResult(ack, card, data), card };
 	}
 
-	private async awaitAgents(params: AwaitToolParams, signal: AbortSignal | undefined, progress: CardProgress): Promise<ToolReply> {
+	private async wait(params: WaitToolParams, signal: AbortSignal | undefined, progress: CardProgress): Promise<ToolReply> {
 		const { manager } = this.requireActiveSession();
-		if (!manager.hasAgents()) {throw new Error("No agents running. Spawn agents first with the subagent or fork tool.");}
-		const requested = params.agents?.length ? params.agents : undefined;
-		for (const id of requested ?? []) {
+		const requested = params.agents;
+		const ids = requested === "all" ? manager.getAgentStatuses().map(({ id }) => id) : requested;
+		if (ids?.length === 0) {throw new Error("No children to wait for.");}
+		for (const id of ids ?? []) {
 			if (!manager.getAgentStatus(id)) {throw new Error(`Unknown agent: "${id}"`);}
 		}
-		const ids = requested ?? manager.getAgentStatuses().map((status) => status.id);
-		const parameters = requested ? { agents: [...requested] } : {};
+		const parameters = Array.isArray(requested) ? { agents: requested } : {};
 		const card = (state: SubagentCard["state"], result: { statuses: readonly SubagentAgentStatus[]; interrupted?: boolean; error?: string }): SubagentCard =>
 			({ kind: "await", state, data: { operation: "await", parameters, result } });
-		const report = await this.turns.awaitAgents(ids, signal, (statuses) => progress(card("active", { statuses })));
-		const data: AwaitResultData = {
+		const report = await this.turns.wait(ids, signal, (statuses) => progress(card("active", { statuses })));
+		const data: WaitResultData = {
+			reason: report.reason,
 			agents: report.statuses.map((status) => ({
 				id: status.path.at(-1) ?? "",
 				status: status.state,
@@ -1469,6 +1471,14 @@ class SubagentSessionOwner {
 			...(report.interrupted ? { interrupted: true } : undefined),
 			...(report.error !== undefined ? { error: report.error } : undefined),
 		};
+		if (!ids) {
+			return {
+				content: [{ type: "text", text: report.text }],
+				details: { reason: report.reason },
+				isError: report.reason === "refused",
+				structuredContent: data,
+			};
+		}
 		const result = cardResult(report.text, card("complete", {
 			statuses: report.statuses,
 			...(report.interrupted ? { interrupted: true } : undefined),
@@ -1560,7 +1570,11 @@ const TeardownParamsSchema = Type.Object({ agent: Type.Optional(Type.String({ de
 
 const ResurrectParamsSchema = Type.Object({ agents: Type.Array(ResurrectItemSchema, { description: "Agents to resurrect from their session files." }) });
 
-const AwaitParamsSchema = Type.Object({ agents: Type.Optional(Type.Array(Type.String(), { description: "Agent IDs to wait on. Omit to wait on all active agents." })) });
+const WaitParamsSchema = Type.Object({
+	agents: Type.Optional(Type.Union([Type.Literal("all"), Type.Array(Type.String({ minLength: 1 }), { minItems: 1 })], {
+		description: 'Omit for the next mention or child notice, use "all" for all current children, or list child IDs to collect their results.',
+	})),
+});
 
 const InterruptParamsSchema = Type.Object({ agents: Type.Optional(Type.Array(Type.String(), { description: "Agent IDs to interrupt. Omit to interrupt all active agents." })) });
 
@@ -1570,7 +1584,7 @@ type ForkToolParams = Static<typeof ForkParamsSchema>;
 type CheckStatusToolParams = Static<typeof CheckStatusParamsSchema>;
 type TeardownToolParams = Static<typeof TeardownParamsSchema>;
 type ResurrectToolParams = Static<typeof ResurrectParamsSchema>;
-type AwaitToolParams = Static<typeof AwaitParamsSchema>;
+type WaitToolParams = Static<typeof WaitParamsSchema>;
 type InterruptToolParams = Static<typeof InterruptParamsSchema>;
 
 export function createSubagentsExtension(scope: SubagentScope): ExtensionFactory {

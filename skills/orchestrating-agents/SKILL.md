@@ -59,7 +59,7 @@ Leave `agents[].model` unset unless a deliberate model choice helps. Read [MODEL
 
 ## 5. Coordinate and collect results
 
-Read [COORDINATION.md](COORDINATION.md) before posting or waiting. Use board mentions for questions and handoffs. Collect final results through idle notices or `await_agents`.
+Read [COORDINATION.md](COORDINATION.md) before posting or waiting. Use board mentions for questions and handoffs. Collect final results through idle notices or `wait({ agents: "all" })`.
 
 **Complete when:** the parent has every result needed for synthesis.
 

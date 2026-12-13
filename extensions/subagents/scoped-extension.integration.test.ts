@@ -103,8 +103,8 @@ function makePi(options: { activeTools?: string[] } = {}) {
 	const handlers = new Map<string, (...args: any[]) => any>();
 	const commands = new Map<string, any>();
 	const activeTools = options.activeTools ?? [
-		"list_models", "subagent", "fork", "board_read", "board_post", "board_wait", "check_status",
-		"teardown", "resurrect", "await_agents", "interrupt",
+		"list_models", "subagent", "fork", "board_read", "board_post", "check_status",
+		"teardown", "resurrect", "wait", "interrupt",
 	];
 	const pi = {
 		registerTool: vi.fn((tool: RegisteredTool) => tools.set(tool.name, tool)),
@@ -678,7 +678,7 @@ describe("parent notices", () => {
 		await root.handlers.get("agent_start")?.({ type: "agent_start" }, root.ctx);
 		root.pi.sendMessage.mockClear();
 		const controller = new AbortController();
-		const waiting = runTool(root.tools, "await_agents", { agents: ["worker", "scout"] }, root.ctx, { signal: controller.signal });
+		const waiting = runTool(root.tools, "wait", { agents: ["worker", "scout"] }, root.ctx, { signal: controller.signal });
 		await vi.waitFor(() => expect(waiting.updates.length).toBeGreaterThan(0));
 		settleChild(root.worker, "unread answer");
 		controller.abort();
@@ -815,7 +815,7 @@ describe("explicit hold", () => {
 		settleChild(root.worker, "held answer");
 		root.pi.sendMessage.mockClear();
 
-		const waiting = runTool(root.tools, "await_agents", { agents: ["worker"] }, root.ctx);
+		const waiting = runTool(root.tools, "wait", { agents: ["worker"] }, root.ctx);
 		await vi.waitFor(() => expect(waiting.updates.length).toBeGreaterThan(0));
 		expect(waiting.updates.at(-1).details.subagent).toMatchObject({
 			kind: "await",
@@ -852,11 +852,49 @@ describe("explicit hold", () => {
 	});
 });
 
-describe("await_agents", () => {
+describe("wait for child results", () => {
+	it("snapshots all current children, including finished children but not later spawns", async () => {
+		const root = await rootSession();
+		await execute(root.tools, "subagent", { agents: [{ id: "peer", task: "check" }] }, root.ctx);
+		settleChild(root.worker, "already finished");
+		const waiting = execute(root.tools, "wait", { agents: "all" }, root.ctx);
+		await expectPending(waiting);
+		await execute(root.tools, "subagent", { agents: [{ id: "later", task: "review" }] }, root.ctx);
+		settleChild(managed.created[1], "just finished");
+		await expect(waiting).resolves.toMatchObject({
+			structuredContent: { reason: "completed", agents: [
+				{ id: "worker", output: "already finished" },
+				{ id: "peer", output: "just finished" },
+			] },
+		});
+	});
+
+	it("reports a named branch stalling despite a busy sibling, then allows an open wait for that sibling", async () => {
+		const root = await rootSession();
+		const worker = await childSession(root.worker);
+		await execute(root.tools, "subagent", { agents: [{ id: "peer", task: "independent" }] }, root.ctx);
+		const selected = { agents: ["worker"] };
+		const waiting = execute(root.tools, "wait", selected, root.ctx);
+		await expectPending(waiting);
+		const parked = execute(worker.tools, "wait", {}, worker.ctx);
+		await expect(waiting).resolves.toMatchObject({
+			structuredContent: { reason: "stalled", interrupted: true, agents: [{ id: "worker", status: "waiting" }] },
+		});
+		await expect(execute(root.tools, "wait", selected, root.ctx)).resolves.toMatchObject({
+			structuredContent: { reason: "refused", interrupted: true },
+		});
+		const open = execute(root.tools, "wait", {}, root.ctx);
+		await expectPending(open);
+		settleChild(managed.created[1], "peer ready");
+		await expect(open).resolves.toMatchObject({ structuredContent: { reason: "notice" } });
+		await execute(root.tools, "board_post", { message: "@worker continue" }, root.ctx);
+		await parked;
+	});
+
 	it("returns an awaited answer in the result instead of a separate notice", async () => {
 		const root = await rootSession();
 		root.pi.sendMessage.mockClear();
-		const waiting = runTool(root.tools, "await_agents", { agents: ["worker"] }, root.ctx);
+		const waiting = runTool(root.tools, "wait", { agents: ["worker"] }, root.ctx);
 		await vi.waitFor(() => expect(waiting.updates.length).toBeGreaterThan(0));
 		settleChild(root.worker, "saved answer");
 
@@ -875,7 +913,7 @@ describe("await_agents", () => {
 	it("streams per-child statuses through onUpdate and serves them to late views", async () => {
 		const root = await rootSession();
 		await execute(root.tools, "subagent", { agents: [{ id: "scout", task: "look" }] }, root.ctx);
-		const waiting = runTool(root.tools, "await_agents", { agents: ["worker", "scout"] }, root.ctx, { toolCallId: "await-call" });
+		const waiting = runTool(root.tools, "wait", { agents: ["worker", "scout"] }, root.ctx, { toolCallId: "await-call" });
 		await vi.waitFor(() => expect(waiting.updates.length).toBeGreaterThan(0));
 		settleChild(root.worker, "worker answer");
 
@@ -897,7 +935,7 @@ describe("await_agents", () => {
 
 	it("ends a wait as removed when the user tears down the awaited child", async () => {
 		const root = await rootSession();
-		const waiting = runTool(root.tools, "await_agents", { agents: ["worker"] }, root.ctx);
+		const waiting = runTool(root.tools, "wait", { agents: ["worker"] }, root.ctx);
 		await vi.waitFor(() => expect(waiting.updates.length).toBeGreaterThan(0));
 
 		await root.provider.teardown(root.ref("worker"));
@@ -908,7 +946,7 @@ describe("await_agents", () => {
 
 	it("reports a user stop during a wait as stopped", async () => {
 		const root = await rootSession();
-		const waiting = runTool(root.tools, "await_agents", { agents: ["worker"] }, root.ctx);
+		const waiting = runTool(root.tools, "wait", { agents: ["worker"] }, root.ctx);
 		await vi.waitFor(() => expect(waiting.updates.length).toBeGreaterThan(0));
 
 		await root.provider.stop({ ...root.ref("worker"), expectedSessionId: root.worker.child.sessionId });
@@ -924,7 +962,7 @@ describe("await_agents", () => {
 		root.pi.sendMessage.mockClear();
 		root.worker.config.scope.uplink.post("@parent need a decision");
 
-		const result = await runTool(root.tools, "await_agents", { agents: ["worker"] }, root.ctx).result;
+		const result = await runTool(root.tools, "wait", { agents: ["worker"] }, root.ctx).result;
 		expect(result.structuredContent).toMatchObject({ interrupted: true, agents: [expect.objectContaining({ id: "worker", status: "running" })] });
 		expect(result.content[0].text).toMatch(/before this wait began/);
 
@@ -937,7 +975,7 @@ describe("await_agents", () => {
 		await execute(root.tools, "subagent", { agents: [{ id: "scout", task: "inspect" }] }, root.ctx);
 		await root.handlers.get("agent_start")?.({ type: "agent_start" }, root.ctx);
 		root.pi.sendMessage.mockClear();
-		const waiting = runTool(root.tools, "await_agents", { agents: ["worker", "scout"] }, root.ctx);
+		const waiting = runTool(root.tools, "wait", { agents: ["worker", "scout"] }, root.ctx);
 		await vi.waitFor(() => expect(waiting.updates.length).toBeGreaterThan(0));
 		root.worker.hooks.onEvent({ type: "agent_settled" });
 		await execute(root.tools, "board_post", { message: "@worker continue" }, root.ctx);
@@ -963,7 +1001,7 @@ describe("await_agents", () => {
 		await execute(root.tools, "subagent", { agents: [{ id: "scout", task: "inspect" }] }, root.ctx);
 		await root.handlers.get("agent_start")?.({ type: "agent_start" }, root.ctx);
 		root.pi.sendMessage.mockClear();
-		const waiting = runTool(root.tools, "await_agents", { agents: ["worker"] }, root.ctx);
+		const waiting = runTool(root.tools, "wait", { agents: ["worker"] }, root.ctx);
 		await vi.waitFor(() => expect(waiting.updates.length).toBeGreaterThan(0));
 		settleChild(managed.created[1], "scout answer");
 		expect(root.handlers.get("turn_end")?.({ type: "turn_end", outcome: "continue" }, root.ctx)).toBeUndefined();
@@ -971,7 +1009,7 @@ describe("await_agents", () => {
 
 		const result = await waiting.result;
 		expect(result.content[0].text).not.toContain("scout answer");
-		committedEntries.push({ type: "message", message: { role: "toolResult", toolName: "await_agents", isError: false, content: result.content, details: result.details } });
+		committedEntries.push({ type: "message", message: { role: "toolResult", toolName: "wait", isError: false, content: result.content, details: result.details } });
 		await root.handlers.get("turn_end")?.({ type: "turn_end", outcome: "continue" }, root.ctx);
 		expect(noticesContaining(root.pi, "scout answer")).toHaveLength(1);
 		expect(noticesContaining(root.pi, "worker answer")).toEqual([]);
@@ -981,7 +1019,7 @@ describe("await_agents", () => {
 		const root = await rootSession();
 		root.worker.hooks.onEvent({ type: "agent_settled" });
 		root.worker.hooks.onEvent({ type: "tool_execution_start", toolName: "read", args: {} });
-		const waiting = runTool(root.tools, "await_agents", { agents: ["worker"] }, root.ctx);
+		const waiting = runTool(root.tools, "wait", { agents: ["worker"] }, root.ctx);
 		await vi.waitFor(() => expect(waiting.updates.length).toBeGreaterThan(0));
 		await expectPending(waiting.result);
 
@@ -993,7 +1031,7 @@ describe("await_agents", () => {
 	it("waits for a mentioned idle child before its next agent_start", async () => {
 		const root = await rootSession();
 		const child = await childSession(root.worker);
-		const first = runTool(root.tools, "await_agents", { agents: ["worker"] }, root.ctx);
+		const first = runTool(root.tools, "wait", { agents: ["worker"] }, root.ctx);
 		await vi.waitFor(() => expect(first.updates.length).toBeGreaterThan(0));
 		root.worker.hooks.onEvent({ type: "agent_settled" });
 		await first.result;
@@ -1004,7 +1042,7 @@ describe("await_agents", () => {
 		const status = await execute(root.tools, "check_status", { agent: "worker" }, root.ctx);
 		expect(status.structuredContent.agents).toContainEqual(expect.objectContaining({ id: "worker", state: "running" }));
 
-		const waiting = runTool(root.tools, "await_agents", { agents: ["worker"] }, root.ctx);
+		const waiting = runTool(root.tools, "wait", { agents: ["worker"] }, root.ctx);
 		await vi.waitFor(() => expect(waiting.updates.length).toBeGreaterThan(0));
 		await expectPending(waiting.result);
 		root.worker.hooks.onEvent({ type: "agent_start" });
@@ -1016,7 +1054,7 @@ describe("await_agents", () => {
 		const root = await rootSession();
 		await execute(root.tools, "subagent", { agents: [{ id: "scout", task: "inspect" }] }, root.ctx);
 		settleChild(root.worker, "worker done");
-		const waiting = runTool(root.tools, "await_agents", { agents: ["worker", "scout"] }, root.ctx);
+		const waiting = runTool(root.tools, "wait", { agents: ["worker", "scout"] }, root.ctx);
 		await vi.waitFor(() => expect(waiting.updates.length).toBeGreaterThan(0));
 		settleChild(managed.created[1], "scout done");
 
@@ -1045,14 +1083,14 @@ describe("tool cards", () => {
 	});
 });
 
-describe("board_wait", () => {
+describe("wait for the next notice", () => {
 	it.each(["local", "downstream"])("wakes a nested owner on a %s mention and delivers it at the turn boundary", async (board) => {
 		const root = await rootSession();
 		const worker = await childSession(root.worker);
 		await execute(worker.tools, "subagent", { agents: [{ id: "scout", task: "check" }] }, worker.ctx);
 		const scout = await childSession(managed.created[1]);
 		await worker.handlers.get("agent_start")?.({ type: "agent_start" }, worker.ctx);
-		const wait = execute(worker.tools, "board_wait", {}, worker.ctx);
+		const wait = execute(worker.tools, "wait", {}, worker.ctx);
 		const sender = board === "local" ? root : scout;
 		await execute(sender.tools, "board_post", { message: "not a mention" }, sender.ctx);
 		await expectPending(wait);
@@ -1072,7 +1110,7 @@ describe("board_wait", () => {
 	it("wakes for a child result without consuming its completion notice", async () => {
 		const root = await rootSession();
 		await root.handlers.get("agent_start")?.({ type: "agent_start" }, root.ctx);
-		const waiting = execute(root.tools, "board_wait", {}, root.ctx);
+		const waiting = execute(root.tools, "wait", {}, root.ctx);
 		await expectPending(waiting);
 		settleChild(root.worker, "saved answer");
 		await expect(waiting).resolves.toMatchObject({ details: { reason: "notice" } });
@@ -1087,13 +1125,13 @@ describe("board_wait", () => {
 		const root = await rootSession();
 		await root.handlers.get("agent_start")?.({ type: "agent_start" }, root.ctx);
 		const controller = new AbortController();
-		const waiting = runTool(root.tools, "board_wait", {}, root.ctx, { signal: controller.signal });
+		const waiting = runTool(root.tools, "wait", {}, root.ctx, { signal: controller.signal });
 		await expectPending(waiting.result);
 		controller.abort();
 		await expect(waiting.result).rejects.toThrow(/abort|cancel/i);
 
 		root.worker.config.scope.uplink.post("@parent go ahead");
-		await expect(execute(root.tools, "board_wait", {}, root.ctx)).resolves.toMatchObject({ details: { reason: "notice" } });
+		await expect(execute(root.tools, "wait", {}, root.ctx)).resolves.toMatchObject({ details: { reason: "notice" } });
 		await root.handlers.get("turn_end")?.({ type: "turn_end", outcome: "continue" }, root.ctx);
 		expect(noticesContaining(root.pi, "go ahead")).toHaveLength(1);
 	});
@@ -1102,7 +1140,7 @@ describe("board_wait", () => {
 		const root = await rootSession();
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 		try {
-			const waiting = execute(root.tools, "board_wait", {}, root.ctx);
+			const waiting = execute(root.tools, "wait", {}, root.ctx);
 			await vi.advanceTimersByTimeAsync(3_600_000);
 			await expectPending(waiting);
 			root.worker.config.scope.uplink.post("@parent ready");
@@ -1114,7 +1152,7 @@ describe("board_wait", () => {
 
 	it.each(["stop", "teardown"])("releases a root board wait when a user %s leaves no working child", async (action) => {
 		const root = await rootSession();
-		const waiting = execute(root.tools, "board_wait", {}, root.ctx);
+		const waiting = execute(root.tools, "wait", {}, root.ctx);
 		await expectPending(waiting);
 		if (action === "stop") {
 			await root.provider.stop({ ...root.ref("worker"), expectedSessionId: root.worker.child.sessionId });
@@ -1130,10 +1168,10 @@ describe("board_wait", () => {
 		const root = await rootSession();
 		await root.handlers.get("agent_start")?.({ type: "agent_start" }, root.ctx);
 		settleChild(root.worker, "done");
-		await expect(execute(root.tools, "board_wait", {}, root.ctx)).resolves.toMatchObject({ details: { reason: "notice" } });
+		await expect(execute(root.tools, "wait", {}, root.ctx)).resolves.toMatchObject({ details: { reason: "notice" } });
 		await root.handlers.get("turn_end")?.({ type: "turn_end", outcome: "continue" }, root.ctx);
 		expect(noticesContaining(root.pi, "done")).toHaveLength(1);
-		await expect(execute(root.tools, "board_wait", {}, root.ctx)).resolves.toMatchObject({
+		await expect(execute(root.tools, "wait", {}, root.ctx)).resolves.toMatchObject({
 			isError: true, content: [{ text: expect.stringMatching(/cannot wait/i) }],
 		});
 	});
@@ -1143,15 +1181,15 @@ describe("board_wait", () => {
 		const worker = await childSession(root.worker);
 		await worker.handlers.get("agent_start")?.({ type: "agent_start" }, worker.ctx);
 		await execute(root.tools, "board_post", { message: "@worker check this" }, root.ctx);
-		const waiting = execute(root.tools, "board_wait", {}, root.ctx);
+		const waiting = execute(root.tools, "wait", {}, root.ctx);
 		await expectPending(waiting);
-		await expect(execute(worker.tools, "board_wait", {}, worker.ctx)).resolves.toMatchObject({ details: { reason: "notice" } });
+		await expect(execute(worker.tools, "wait", {}, worker.ctx)).resolves.toMatchObject({ details: { reason: "notice" } });
 		await worker.handlers.get("turn_end")?.({ type: "turn_end", outcome: "continue" }, worker.ctx);
 		await expectPending(waiting);
 
-		const parked = execute(worker.tools, "board_wait", {}, worker.ctx);
+		const parked = execute(worker.tools, "wait", {}, worker.ctx);
 		await expect(waiting).resolves.toMatchObject({ details: { reason: "stalled" } });
-		await expect(execute(root.tools, "board_wait", {}, root.ctx)).resolves.toMatchObject({ isError: true });
+		await expect(execute(root.tools, "wait", {}, root.ctx)).resolves.toMatchObject({ isError: true });
 		expect(subagentNotices(root.pi)).toEqual([]);
 		await execute(root.tools, "board_post", { message: "@worker continue" }, root.ctx);
 		await expect(parked).resolves.toMatchObject({ details: { reason: "notice" } });
@@ -1162,24 +1200,24 @@ describe("board_wait", () => {
 		const worker = await childSession(root.worker);
 		await execute(worker.tools, "subagent", { agents: [{ id: "scout", task: "check" }] }, worker.ctx);
 		const scout = await childSession(managed.created[1]);
-		const rootWait = execute(root.tools, "await_agents", {}, root.ctx);
+		const rootWait = execute(root.tools, "wait", { agents: "all" }, root.ctx);
 		await expectPending(rootWait);
-		const workerWait = execute(worker.tools, "board_wait", {}, worker.ctx);
+		const workerWait = execute(worker.tools, "wait", {}, worker.ctx);
 		await expectPending(workerWait);
 		await expectPending(rootWait);
 
-		const scoutWait = execute(scout.tools, "board_wait", {}, scout.ctx);
+		const scoutWait = execute(scout.tools, "wait", {}, scout.ctx);
 		await expect(workerWait).resolves.toMatchObject({
 			details: { reason: "stalled" }, content: [{ text: expect.stringMatching(/deadlock/i) }],
 		});
 		await expectPending(rootWait);
 		await expectPending(scoutWait);
-		const secondWait = execute(worker.tools, "board_wait", {}, worker.ctx);
+		const secondWait = execute(worker.tools, "wait", {}, worker.ctx);
 		await expect(rootWait).resolves.toMatchObject({
 			structuredContent: { interrupted: true, error: expect.stringMatching(/deadlock/i), agents: [{ id: "worker", status: "waiting" }] },
 		});
 		await expectPending(secondWait);
-		await expect(execute(root.tools, "await_agents", {}, root.ctx)).resolves.toMatchObject({
+		await expect(execute(root.tools, "wait", { agents: "all" }, root.ctx)).resolves.toMatchObject({
 			structuredContent: { interrupted: true, error: expect.stringMatching(/cannot wait/i) },
 		});
 		await execute(root.tools, "board_post", { message: "@worker resume" }, root.ctx);
@@ -1194,13 +1232,13 @@ describe("board_wait", () => {
 		await execute(root.tools, "subagent", { agents: [{ id: "peer", task: "unrelated" }] }, root.ctx);
 		await execute(worker.tools, "subagent", { agents: [{ id: "scout", task: "check" }] }, worker.ctx);
 		const scout = await childSession(managed.created[2]);
-		const workerWait = execute(worker.tools, "await_agents", {}, worker.ctx);
+		const workerWait = execute(worker.tools, "wait", { agents: "all" }, worker.ctx);
 		await expectPending(workerWait);
-		const rootWait = execute(root.tools, "board_wait", {}, root.ctx);
+		const rootWait = execute(root.tools, "wait", {}, root.ctx);
 		await expectPending(rootWait);
-		const scoutWait = execute(scout.tools, "board_wait", {}, scout.ctx);
+		const scoutWait = execute(scout.tools, "wait", {}, scout.ctx);
 		await expect(workerWait).resolves.toMatchObject({ structuredContent: { interrupted: true, error: expect.stringMatching(/deadlock/i) } });
-		const secondWait = execute(worker.tools, "board_wait", {}, worker.ctx);
+		const secondWait = execute(worker.tools, "wait", {}, worker.ctx);
 		await expectPending(secondWait);
 		await expectPending(rootWait);
 		settleChild(managed.created[1], "peer finished");
@@ -1215,9 +1253,9 @@ describe("board_wait", () => {
 		const root = await rootSession();
 		const worker = await childSession(root.worker);
 		await execute(root.tools, "subagent", { agents: [{ id: "peer", task: "check" }] }, root.ctx);
-		const waiting = execute(root.tools, "await_agents", {}, root.ctx);
+		const waiting = execute(root.tools, "wait", { agents: "all" }, root.ctx);
 		await expectPending(waiting);
-		const workerWait = execute(worker.tools, "board_wait", {}, worker.ctx);
+		const workerWait = execute(worker.tools, "wait", {}, worker.ctx);
 		await expectPending(workerWait);
 		await expectPending(waiting);
 		settleChild(managed.created[1], "verified");
@@ -1894,7 +1932,7 @@ describe("root orchestration integration", () => {
 		await tick();
 		expect(noticesContaining(root.pi, "which approach")).toHaveLength(1);
 
-		const waiting = runTool(root.tools, "await_agents", {}, root.ctx);
+		const waiting = runTool(root.tools, "wait", { agents: "all" }, root.ctx);
 		await vi.waitFor(() => expect(waiting.updates.length).toBeGreaterThan(0));
 		await expectPending(waiting.result);
 		settleChild(root.worker, "completed");
@@ -1977,7 +2015,7 @@ describe("root orchestration integration", () => {
 			},
 		});
 		const allowedTools = managed.created[0].config.toolPolicy.allowedTools;
-		expect(allowedTools).toEqual(["read", "mcp__external__custom", "board_read", "board_post", "board_wait"]);
+		expect(allowedTools).toEqual(["read", "mcp__external__custom", "board_read", "board_post", "wait"]);
 		const board = await execute(tools, "board_read", {}, ctx);
 		expect(board.structuredContent.posts).toMatchObject([
 			{ kind: "assignment", message: "explore another path", mentions: ["clone"] },
@@ -2320,7 +2358,7 @@ describe("root orchestration integration", () => {
 			},
 		});
 		const allowedTools = managed.created[0].config.toolPolicy.allowedTools;
-		expect(allowedTools).toEqual(["board_read", "board_post", "board_wait"]);
+		expect(allowedTools).toEqual(["board_read", "board_post", "wait"]);
 		// Adjudicated: the specialist body rides as the spawn-declared persona
 		// payload; only identity XML is appended as addendum.
 		expect(managed.created[0].config.persona).toEqual({ name: "reviewer", body: "Review carefully." });

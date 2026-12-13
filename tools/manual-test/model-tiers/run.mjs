@@ -319,7 +319,7 @@ function driveSpawn(agentDir, workDir, sessionDir, { spawns, wantListModels }) {
 		const listLine = wantListModels ? " After the spawns, call the list_models tool once." : "";
 		const prompt =
 			`Do exactly the following tool calls, in order, and nothing else. ${spawnLines}${listLine} ` +
-			"Do not call await_agents. Do not narrate. After the last tool call, end your turn.";
+			"Do not call wait. Do not narrate. After the last tool call, end your turn.";
 
 		const finishIfReady = () => {
 			if (parentSessionFile) {
