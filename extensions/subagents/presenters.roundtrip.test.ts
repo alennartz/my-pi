@@ -58,7 +58,7 @@ function textOf(content: unknown): string {
 
 type BoardEntry = { source: "notice" | "board_read" | "board_post" | "board_wait"; text: string };
 
-/** Native board transcript entries, not subagent cards. */
+/** Check the native model-facing text independently of the cards. */
 function boardEntry(value: unknown): BoardEntry | undefined {
 	const message = record(value);
 	if (!message) {return undefined;}
@@ -165,7 +165,7 @@ class LiveRecorder {
 				content: textOf(value.content),
 				...(value.details !== undefined ? { details: value.details as Json } : undefined),
 			})));
-			if (cards || native?.source !== "notice") {this.cards.set(key, cards as SubagentPresentation[] | undefined);}
+			this.cards.set(key, cards as SubagentPresentation[] | undefined);
 		}
 	}
 
@@ -210,7 +210,7 @@ function reloadCards(presenters: SubagentPresenters, ownerPath: AgentPath, entri
 			};
 			const key = `custom:${customIndex++}`;
 			const presented = wire(presenters.presentMessage(wire(input)));
-			if (presented || !boardEntry(entry)) {cards.set(key, presented);}
+			cards.set(key, presented);
 			continue;
 		}
 		if (entry.type !== "message") {continue;}
@@ -697,7 +697,7 @@ describe("subagent presenters round trip", () => {
 		expectChildParity(root);
 	});
 
-	it("keeps posts, mentions and board reads native in both live and saved transcripts", async () => {
+	it("presents posts, mentions and board reads equally in live and saved transcripts", async () => {
 		const root = await startWithWorker();
 		model.childScripts.set("worker", ({ last }) => last.role === "toolResult"
 			? fauxAssistantMessage("read the update")
@@ -722,8 +722,13 @@ describe("subagent presenters round trip", () => {
 		expect(JSON.parse(worker.recorder.board[1].text)).toMatchObject({
 			board: "local", latest: 2, posts: [{ kind: "assignment" }, posted.post],
 		});
-		expect(cardsOf(worker.recorder.cards)).toEqual([]);
-		expect(toolCard(root, "board_post")).toBeUndefined();
+		expect(cardsOf(worker.recorder.cards)).toMatchObject([
+			{ kind: "board_mention", path: ["worker"], data: { parameters: { board: "local", author: "parent", sequence: 2, message } } },
+			{ kind: "board_read", data: { parameters: { board: "local" }, result: { latest: 2, posts: [{ kind: "assignment" }, { message }] } } },
+		]);
+		expect(toolCard(root, "board_post")).toMatchObject({
+			kind: "board_post", state: "complete", data: { parameters: { board: "downstream", message }, result: { sequence: 2, mentions: ["worker"] } },
+		});
 		expect(cardsOf(root.recorder.cards, "completion")).toHaveLength(2);
 		expectRootParity(root);
 		expectChildParity(root);
@@ -752,7 +757,10 @@ describe("subagent presenters round trip", () => {
 			{ source: "notice", text: expect.stringContaining('<board_post board="local" from="user" sequence="3">') },
 		]);
 		expect(worker.recorder.board[1].text).toContain("@worker approved");
-		expect(cardsOf(worker.recorder.cards)).toEqual([]);
+		expect(cardsOf(worker.recorder.cards)).toMatchObject([
+			{ kind: "board_wait", state: "complete", data: { result: { reason: "notice" } } },
+			{ kind: "board_mention", data: { parameters: { author: "user", message: "@worker approved" } } },
+		]);
 		expect(cardsOf(root.recorder.cards, "completion")).toMatchObject([
 			{ data: { result: { output: "checked with approval" } } },
 		]);

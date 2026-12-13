@@ -31,7 +31,7 @@ function select(teams: Teams, requested?: string) {
 
 async function result<T>(data: T) {
 	const bounded = await truncateForModel(JSON.stringify(data));
-	return { content: [{ type: "text" as const, text: bounded.text }], details: {}, structuredContent: data };
+	return { content: [{ type: "text" as const, text: bounded.text }], details: { boardResult: data }, structuredContent: data };
 }
 
 export function registerBoardTools(

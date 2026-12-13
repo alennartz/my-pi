@@ -639,6 +639,7 @@ describe("parent notices", () => {
 		const cards = root.provider.presenters.presentMessage({ ...notice, ownerPath: [] });
 		expect(cards).toMatchObject([
 			{ kind: "completion", data: { result: { path: ["worker"], output: "worker answer" } } },
+			{ kind: "board_mention", data: { parameters: { board: "downstream", author: "scout", message: "@parent checked both screens" } } },
 			{ kind: "completion", data: { result: { path: ["scout"], output: "scout answer" } } },
 		]);
 		expect(notice.details.noticeCount).toBe(3);

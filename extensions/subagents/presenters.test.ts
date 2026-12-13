@@ -42,7 +42,7 @@ const teardownCard: SubagentCard = {
 };
 
 describe("presenter coverage", () => {
-	it("covers the eight subagent tools and the subagents custom type", () => {
+	it("covers the subagent tools and the subagents custom type", () => {
 		expect([...presenters.toolNames].toSorted()).toEqual([...SUBAGENT_TOOL_NAMES].toSorted());
 		expect(presenters.customTypes).toEqual(["subagents"]);
 	});
@@ -169,6 +169,28 @@ describe("presentToolCall", () => {
 		expect(card).toEqual({ kind: data.operation, state: execution.state, path: owner, data });
 	});
 
+	it("recovers saved board pages from older JSON results without exposing private fields", () => {
+		const post = { kind: "post", sequence: 4, author: "worker", message: "Done", mentions: [] };
+		const page = { board: "upstream", members: ["parent", "worker"], latest: 4, posts: [{ ...post, private: true }], truncated: true, nextBefore: 4 };
+		const input = call("board_read", { limit: 1 }, { state: "complete", text: JSON.stringify(page) });
+		expect(presenters.presentToolCall(input)?.data).toEqual({
+			operation: "board_read", parameters: { board: "local", limit: 1 },
+			result: { members: page.members, latest: 4, posts: [post], nextBefore: 4 },
+		});
+		expect(presenters.presentToolCall({ ...input, execution: { state: "complete", text: "Warning: truncated output" } })).toBeUndefined();
+	});
+
+	it("keeps board details when model text is truncated and shows errors without claiming delivery", () => {
+		const post = { sequence: 5, message: "@all hello", mentions: ["worker"] };
+		const details = { boardResult: { board: "downstream", post } };
+		expect(presenters.presentToolCall(call("board_post", {}, { state: "complete", details, text: "Warning: truncated output" }))).toMatchObject({
+			data: { parameters: { board: "downstream", message: post.message }, result: { sequence: 5, mentions: ["worker"] } },
+		});
+		expect(presenters.presentToolCall(call("board_post", { message: "@x hello" }, { state: "error", text: "Unknown member" }))?.data).toEqual({
+			operation: "board_post", parameters: { message: "@x hello" }, result: { error: "Unknown member" },
+		});
+	});
+
 	it("marks a call without a result as aborted", () => {
 		const card = presenters.presentToolCall(call("await_agents", {}, { state: "aborted" }));
 		expect(card).toMatchObject({ kind: "await", state: "aborted", path: owner });
@@ -204,6 +226,14 @@ describe("presentMessage", () => {
 		const invalid = { kind: "completion", state: "complete", data: { operation: "teardown", parameters: {}, result: {} } };
 		expect(presenters.presentMessage(message(saved({ subagent: [invalid, teardownCard, 7] })))).toEqual([{ ...teardownCard, path: owner }]);
 		expect(presenters.presentMessage(message(saved({ subagent: [invalid] })))).toBeUndefined();
+	});
+
+	it("preserves native notices when a mixed board batch cannot be reconstructed", () => {
+		const post = { board: "local", sequence: 2, author: "user", message: "Hello" };
+		const batch = { subagent: [completionCard], boardPosts: [post], noticeCount: 2 };
+		expect(presenters.presentMessage(message(saved(batch)))?.map((card) => card.kind)).toEqual(["board_mention", "completion"]);
+		expect(presenters.presentMessage(message(saved({ ...batch, noticeCount: 3 })))).toBeUndefined();
+		expect(presenters.presentMessage(message(saved({ ...batch, boardPosts: [{ ...post, noticeIndex: 3 }] })))).toBeUndefined();
 	});
 
 	it("returns undefined when the message carries no cards", () => {

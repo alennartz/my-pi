@@ -27,7 +27,7 @@ import type {
 	SubagentToolCallInput,
 	SubagentUsage,
 } from "@pimote/sdk/subagents";
-import { asRecord } from "./narrow.js";
+import { asRecord, numberField, parseJsonValue } from "./narrow.js";
 import { legacyMessageCards, legacyToolCard } from "./presenters-legacy.js";
 
 /** One card without its path. Pimote supplies the path as ownerPath. */
@@ -35,7 +35,7 @@ export type SubagentCard = Omit<SubagentPresentation, "path">;
 
 export const SUBAGENT_CUSTOM_TYPE = "subagents";
 
-export const SUBAGENT_TOOL_NAMES = Object.freeze(["send", "respond", "await_agents", "subagent", "fork", "interrupt", "teardown", "resurrect"] as const);
+export const SUBAGENT_TOOL_NAMES = Object.freeze(["send", "respond", "await_agents", "subagent", "fork", "interrupt", "teardown", "resurrect", "board_read", "board_post", "board_wait"] as const);
 
 export type SubagentToolName = (typeof SUBAGENT_TOOL_NAMES)[number];
 
@@ -74,7 +74,8 @@ export function createSubagentPresenters(options: SubagentPresentersOptions): Su
 	});
 }
 
-const TOOL_KINDS: Readonly<Record<SubagentToolName, SubagentOperationKind>> = Object.freeze({
+type BoardTool = Extract<SubagentToolName, `board_${string}`>;
+const TOOL_KINDS: Readonly<Record<Exclude<SubagentToolName, BoardTool>, SubagentOperationKind>> = Object.freeze({
 	send: "send",
 	respond: "respond",
 	await_agents: "await",
@@ -96,7 +97,10 @@ function presentToolCall(input: SubagentToolCallInput): SubagentPresentation | u
 		const owner = ownerPath(call.ownerPath);
 		const execution = asRecord(call.execution);
 		if (!owner || !execution) {return undefined;}
-		const card = toolCard(input, TOOL_KINDS[call.toolName]);
+		const name = call.toolName;
+		const card = name === "board_read" || name === "board_post" || name === "board_wait"
+			? boardToolCard(input, name)
+			: toolCard(input, TOOL_KINDS[name]);
 		return card ? present(card, owner, correlationIds(input)) : undefined;
 	} catch (error) {
 		console.error("[subagents] Presenting a tool call failed:", error);
@@ -111,12 +115,17 @@ function presentMessage(input: SubagentMessageInput): readonly SubagentPresentat
 		const owner = ownerPath(message.ownerPath);
 		if (!owner) {return undefined;}
 		const ids = correlationIds(input);
-		const stored = asRecord(message.details)?.subagent;
+		const details = asRecord(message.details);
+		const stored = details?.subagent;
 		const candidates: readonly unknown[] = Array.isArray(stored) ? stored : legacyMessageCards(input);
 		const cards = candidates.flatMap((candidate) => {
 			const card = decodeCard(candidate);
 			return card ? [present(card, owner, ids)] : [];
 		});
+		if (details?.boardPosts !== undefined) {
+			if (!Array.isArray(details.boardPosts) || cards.length !== candidates.length) {return undefined;}
+			if (!mergeMentions(cards, details.boardPosts, details, owner, ids)) {return undefined;}
+		}
 		return cards.length > 0 ? cards : undefined;
 	} catch (error) {
 		console.error("[subagents] Presenting a message failed:", error);
@@ -144,9 +153,12 @@ function storedCard(value: unknown, kind: SubagentOperationKind): SubagentCard |
 	return card?.kind === kind ? card : undefined;
 }
 
-function present(card: SubagentCard, owner: AgentPath, ids: readonly string[]): SubagentPresentation {
-	const redacted = redact(card, ids);
-	return { kind: redacted.kind, state: redacted.state, path: owner, data: redacted.data };
+// The pinned SDK predates board cards. Check them against the SDK when linked to a newer version.
+type PresentedCard = "board_read" extends SubagentOperationKind ? SubagentCard :
+	SubagentCard | NonNullable<ReturnType<typeof boardToolCard>> | ReturnType<typeof mentionCard>;
+
+function present(card: PresentedCard, owner: AgentPath, ids: readonly string[]): SubagentPresentation {
+	return { ...redact(card, ids), path: owner } as SubagentPresentation;
 }
 
 function ownerPath(value: unknown): AgentPath | undefined {
@@ -187,11 +199,11 @@ function redactText(text: string, ids: readonly string[]): string {
 }
 
 /** A copy of the card without correlation members and with every correlation identifier redacted. */
-function redact(card: SubagentCard, ids: readonly string[]): SubagentCard {
+function redact(card: PresentedCard, ids: readonly string[]): PresentedCard {
 	return JSON.parse(JSON.stringify(card), (key: string, member: SubagentJsonValue) => {
 		if (CORRELATION_KEYS.has(key)) {return undefined;}
 		return typeof member === "string" ? redactText(member, ids) : member;
-	}) as SubagentCard;
+	}) as PresentedCard;
 }
 
 // ---------------------------------------------------------------------------
@@ -204,6 +216,84 @@ function executionState(input: SubagentToolCallInput): SubagentPresentationState
 		case "error": return "error";
 		case "aborted": return "aborted";
 		default: return "active";
+	}
+}
+
+function boardScope(value: unknown): "local" | "downstream" | undefined {
+	if (value === "upstream") {return "local";}
+	return value === "local" || value === "downstream" ? value : undefined;
+}
+
+function sequence(value: unknown): number {
+	const n = amount(value);
+	return Number.isSafeInteger(n) && n > 0 ? n : invalid();
+}
+
+function boardEntry(value: unknown) {
+	const post = record(value);
+	return {
+		sequence: sequence(post.sequence), author: segment(post.author), message: text(post.message),
+		kind: oneOf(["post", "assignment"] as const)(post.kind), mentions: texts(post.mentions),
+	};
+}
+
+function boardToolCard(input: SubagentToolCallInput, kind: BoardTool) {
+	const { execution } = input;
+	const state = executionState(input);
+	const args = asRecord(input.args) ?? {};
+	const error = execution.state === "error" ? execution.text : undefined;
+	const details = execution.state === "complete" || execution.state === "error" ? asRecord(execution.details) : undefined;
+	if (kind === "board_wait") {
+		const reason = details?.reason;
+		const wake = reason === "notice" || reason === "stalled" || reason === "refused" ? reason : undefined;
+		const explanation = execution.state === "complete" ? execution.text : undefined;
+		return { kind, state, data: { operation: kind, parameters: {}, result: compact({ reason: wake, explanation, error } as const) } } as const;
+	}
+
+	// Older results only kept the model-facing JSON. Never hide unreadable or truncated text.
+	const result = execution.state === "complete" ? asRecord(details?.boardResult ?? parseJsonValue(execution.text)) : undefined;
+	const board = boardScope(result?.board ?? args.board);
+	if (execution.state === "complete" && (!result || !board)) {return undefined;}
+	try {
+		if (kind === "board_post") {
+			const post = result && record(result.post);
+			const parameters = compact({ board, message: post ? text(post.message) : stringOr(args.message, "") });
+			const receipt = post ? { sequence: sequence(post.sequence), mentions: texts(post.mentions) } : {};
+			return { kind, state, data: { operation: kind, parameters, result: compact({ ...receipt, error }) } } as const;
+		}
+		const parameters = compact({ board, before: numberField(args, "before"), limit: numberField(args, "limit") });
+		const page = result ? compact({
+			members: texts(result.members), latest: amount(result.latest), posts: list(boardEntry)(result.posts),
+			nextBefore: optional(result.nextBefore, sequence),
+		}) : compact({ posts: [], error });
+		return { kind, state, data: { operation: kind, parameters, result: page } } as const;
+	} catch {
+		return undefined;
+	}
+}
+
+function mentionCard(post: Readonly<Record<string, unknown>>) {
+	const board = boardScope(post.board) ?? invalid();
+	const parameters = { board, sequence: sequence(post.sequence), author: segment(post.author), message: text(post.message) } as const;
+	return { kind: "board_mention", state: "complete", data: { operation: "board_mention", parameters, result: {} } } as const;
+}
+
+function mergeMentions(cards: SubagentPresentation[], posts: readonly unknown[], details: Readonly<Record<string, unknown>>, owner: AgentPath, ids: readonly string[]): boolean {
+	if (!cards.length && details.boardPostsOnly !== true) {return false;}
+	if (details.noticeCount !== undefined && details.noticeCount !== cards.length + posts.length) {return false;}
+	let previous = -1;
+	try {
+		for (const [index, value] of posts.entries()) {
+			const post = record(value);
+			// Before noticeIndex, mentions and completions were saved as separate lists.
+			const position = amount(post.noticeIndex ?? index);
+			if (!Number.isSafeInteger(position) || position <= previous || position > cards.length) {return false;}
+			cards.splice(position, 0, present(mentionCard(post), owner, ids));
+			previous = position;
+		}
+		return true;
+	} catch {
+		return false;
 	}
 }
 
