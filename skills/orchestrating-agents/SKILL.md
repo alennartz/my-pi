@@ -22,18 +22,11 @@ Work directly when the work is small, sequential with heavy shared context, or n
 
 ## 2. Frame each task
 
-Give each agent one coherent, independently verifiable deliverable. For a default agent, the task string is its full brief. Include:
+**Relay** only when the user clearly intended a message for that agent (“tell it this…”). The message itself is the entire brief. Pass it along as written, with at most light grammar fixes unless the user asked for exact wording.
 
-- **Identity** — the role or expertise required.
-- **Mission** — the work to perform.
-- **Scope** — files, artifacts, and boundaries.
-- **Output** — the result format and completion evidence.
+**Otherwise, write the brief in your own words.** Give the agent one independently verifiable deliverable. Include the scope, constraints, and expected result relevant to its part of the work. Point to existing plans, specifications, or reviews rather than copying them.
 
-Quote task-relevant user instructions verbatim, including requirements and constraints. State the worker's remit and label parent-only instructions. Omit unrelated content and secrets. If the original wording is unavailable, say so and cite the best available source.
-
-Point at an existing plan, specification, or review instead of copying it into the task string. Choose a unit large enough to require multiple tool calls and small enough to verify without another agent's full reasoning. Do not give one agent unrelated deliverables.
-
-**Complete when:** every brief names its identity, mission, scope, and output, and preserves relevant user wording or identifies its absence.
+**Complete when:** each agent gets either the message meant for it alone or a focused assignment. Omit secrets in both cases.
 
 ## 3. Select the smallest topology
 
