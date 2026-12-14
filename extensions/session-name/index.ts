@@ -23,7 +23,7 @@ function registerSessionName(pi: ExtensionAPI) {
 			"Set or clear the current session name with an optimistic concurrency check. Returns the effective name and the previous name. A mismatched oldName fails without revealing the current name.",
 		promptSnippet: "Name the session once the task is clear",
 		promptGuidelines: [
-			'Call set_session_name with a short descriptive phrase (for example "fix webhook retry backoff"). Keep names 12 characters or fewer, prefixed with a two-letter code for the working directory.',
+			"When using set_session_name, try to keep the name under 35 characters.",
 			"Once you have used set_session_name, use a much higher bar for changing it again: the session's goal must have drastically shifted.",
 		],
 		parameters: Type.Object({
