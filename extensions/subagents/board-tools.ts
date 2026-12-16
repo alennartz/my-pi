@@ -69,10 +69,10 @@ export function registerBoardTools(
 			"Use board_post for coordination, not final results: your final text goes to your parent automatically.",
 			"To escalate between teams, use board_post explicitly on the other board; posts are never forwarded.",
 		],
-		description: "Appends a public message and returns board and post without waiting for replies. Only mentions wake members: @name, @parent (the board owner), or @all (this team except you). Unknown mentions reject the entire post.",
+		description: String.raw`Appends a public message and returns board and post without waiting for replies. Only mentions wake members: @name, @parent (the board owner), or @all (this team except you). One unknown handle rejects the entire post; escape a literal @ with a backslash (\@).`,
 		parameters: Type.Object({
 			board: Type.Optional(board),
-			message: Type.String({ minLength: 1, maxLength: 8000, description: "Put mentions at the start or after whitespace; escape literal @ with a backslash." }),
+			message: Type.String({ minLength: 1, maxLength: 8000, description: "Handles prefixed with @ count as mentions at the start of the message or after whitespace." }),
 		}),
 		outputSchema: Type.Object({ board, post }),
 		execute: async (_id, params, signal) => {

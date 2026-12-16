@@ -373,7 +373,7 @@ export class TurnCoordinator {
 			return child !== undefined && this.ledger.hold(child).held;
 		})) {
 			const total = manager.getAgentStatuses().length;
-			content += `\n\nAll ${total} agent${total === 1 ? "" : "s"} have settled. Use board_post with @mentions to ask questions or continue their work. When you're done with them, call teardown to clean up.`;
+			content += `\n\nAll ${total} agent${total === 1 ? "" : "s"} have settled. Mention agents by ID in board_post to ask questions or continue their work. When you're done with them, call teardown to clean up.`;
 		}
 		this.queue.queue({ kind: "completion", settles: { ref, ids }, content, card: completionCard(ref.path, settlement, replaced) });
 	}
