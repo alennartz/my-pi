@@ -1,9 +1,10 @@
+import type { Tool } from "@earendil-works/pi-ai";
+import { validateToolArguments } from "@earendil-works/pi-ai";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // Helpers
 
-type ToolDef = {
-	name: string;
+type ToolDef = Tool & {
 	exposure?: string;
 	annotations?: Record<string, boolean>;
 	execute: (toolCallId: string, params: any, signal?: any, onUpdate?: any, ctx?: any) => Promise<any>;
@@ -68,9 +69,12 @@ describe("registration", () => {
 // Setting names
 
 describe("setting names", () => {
-	it("sets the session name and reports the effective value", async () => {
+	it("accepts a first name without oldName and reports the effective value", async () => {
 		const { state } = setup();
-		const result = await tool.execute("t1", { name: "fix webhook retry backoff", oldName: "" });
+		const params = validateToolArguments(tool, {
+			type: "toolCall", id: "t1", name: tool.name, arguments: { name: "fix webhook retry backoff" },
+		});
+		const result = await tool.execute("t1", params);
 		expect(state.name).toBe("fix webhook retry backoff");
 		expect(text(result)).toContain('"fix webhook retry backoff"');
 		expect(result.details).toEqual({ name: "fix webhook retry backoff", previous: null });
@@ -88,9 +92,9 @@ describe("setting names", () => {
 		expect(result.details).toEqual({ name: "new name", previous: "old name" });
 	});
 
-	it("rejects a stale old name without changing or revealing the session", async () => {
+	it.each([{}, { oldName: "" }, { oldName: "stale name" }])("protects a manual rename with %j", async (args) => {
 		const { state } = setup("manual rename");
-		const failure = await tool.execute("t1", { name: "model rename", oldName: "" }).then(
+		const failure = await tool.execute("t1", { name: "model rename", ...args }).then(
 			() => null,
 			(error: unknown) => (error instanceof Error ? error : new Error(String(error))),
 		);

@@ -31,10 +31,9 @@ function registerSessionName(pi: ExtensionAPI) {
 				description:
 					"New session name. Line breaks become spaces and whitespace is trimmed. Pass an empty string to clear the name.",
 			}),
-			oldName: Type.String({
-				description:
-					"Name currently shown before this call. Pass an empty string when the session has no name.",
-			}),
+			oldName: Type.Optional(Type.String({
+				description: 'Expected current session name. Defaults to "" (unnamed).',
+			})),
 		}),
 		annotations: {
 			readOnlyHint: false,
@@ -49,7 +48,7 @@ function registerSessionName(pi: ExtensionAPI) {
 			}
 
 			const previous = pi.getSessionName();
-			if (params.oldName !== (previous ?? "")) {
+			if ((params.oldName ?? "") !== (previous ?? "")) {
 				// A mismatch almost always means the user renamed the session. Push
 				// back without naming it, so user preference prevails.
 				throw new Error(

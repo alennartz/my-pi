@@ -627,10 +627,11 @@ than files:
 - `worktree`: use `/worktree` with `create`, `resume`, or `cleanup` arguments.
   This standalone command manages Git worktrees independently of Pimote task
   workspaces.
-- `session-name`: use `set_session_name` with `oldName` set to the current name,
-  or `""` when unnamed; names are trimmed, line breaks become spaces, and names
-  are limited to 200 characters. A mismatched oldName fails without revealing
-  the current name, so a manual rename stands. The tool requires a UI context.
+- `session-name`: call `set_session_name` with just `name` for an unnamed session.
+  `oldName` defaults to `""` and must match the current name to rename or clear
+  a session. A mismatch fails without revealing the current name, so a manual
+  rename stands. Names are trimmed, line breaks become spaces, and names are
+  limited to 200 characters. The tool requires a UI context.
 - `print-prompt`: use `/sysprompt` to inspect the last rendered system prompt.
 - `ask-user`: root sessions with a UI context use `ask_user`. In Pimote, choose an answer,
   add a note to a choice, or select **Other…** to write your own. In shared chats,
