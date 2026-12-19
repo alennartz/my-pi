@@ -36,7 +36,7 @@ import { getPersistencePaths } from "./persistence.js";
 import { serializeAgentComplete, serializeAgentRemoved, serializeAgentResurrected } from './messages.js';
 import { hasLiveBackgroundWork } from "./activity.js";
 import { modelDisplayName } from "./status-display.js";
-import { activityPreview } from "./format.js";
+import { activityLine, toolActivity } from "./format.js";
 import { formatOverrideNote } from "./tool-result.js";
 import { truncateForModel } from "../../lib/truncate.ts";
 import { required } from "../../lib/required.ts";
@@ -167,18 +167,6 @@ function stableRootSessionId(ctx: ExtensionContext, sessionFile: string | undefi
 	if (sessionFile) {return path.basename(sessionFile, path.extname(sessionFile));}
 	return ctx.sessionManager.getSessionName?.() ?? "root";
 }
-
-function summarizeArgs(args: Record<string, unknown>): string {
-	if (!args) {return "";}
-	if (args.command) {
-		const command = String(args.command).replaceAll(/[\r\n\t]+/g, " ").replaceAll(/  +/g, " ").trim();
-		return command.length > 40 ? `${command.slice(0, 40)}…` : command;
-	}
-	if (args.path) {return String(args.path);}
-	const keys = Object.keys(args);
-	return keys.length === 0 ? "" : keys.slice(0, 2).join(", ");
-}
-
 
 function modelRefOf(model: { provider?: unknown; id?: unknown } | undefined): string | undefined {
 	if (typeof model?.id !== "string" || model.id.length === 0) {return undefined;}
@@ -809,7 +797,7 @@ class SubagentSessionOwner {
 			model,
 			contextWindow: modelInfo?.contextWindow ?? operational.contextWindow,
 			lastTurnInput: count("input") + count("cacheRead") + count("cacheWrite"),
-			...(lastText !== undefined ? { lastActivity: activityPreview(lastText) } : undefined),
+			...(lastText !== undefined ? { lastActivity: activityLine(lastText) } : undefined),
 			lastOutput,
 		});
 	}
@@ -821,9 +809,7 @@ class SubagentSessionOwner {
 		const toolName = view.toolName;
 		const current = required(session.registry.getSnapshot([]), "root snapshot").operational;
 		this.updateRootOperational({
-			lastActivity: toolName
-				? `${toolName}(${summarizeArgs(asRecord(view.args) ?? {})})`.replaceAll(/[\r\n]+/g, " ")
-				: current.lastActivity,
+			lastActivity: toolName ? toolActivity(toolName, view.args) : current.lastActivity,
 			hasSubgroup: toolName === "subagent" || toolName === "fork"
 				? true
 				: toolName === "teardown"

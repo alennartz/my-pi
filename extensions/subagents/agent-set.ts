@@ -36,7 +36,7 @@ import { assertMemberName, TeamBoard } from "./team-board.js";
 import type { BoardDirectory, BoardPort, BoardPost } from "./team-board.js";
 import { parseSessionSnapshot } from "./session-snapshot.js";
 import { MIRRORED_USAGE_KIND } from "./session-usage.js";
-import { activityPreview, formatTokenCount } from "./format.js";
+import { activityLine, formatTokenCount, toolActivity } from "./format.js";
 import { stripThinkingSuffix } from "./model-tiers.js";
 import { serializeAgentTorndown, serializeGroupTorndown, serializeSubagentIdentity } from './messages.js';
 import type { ActiveAgentsCompleteData, AgentCompleteData } from './messages.js';
@@ -44,9 +44,8 @@ import { isZeroUsage } from "./tool-results.js";
 import type { TeardownAgentData } from "./tool-results.js";
 import { required } from "../../lib/required.ts";
 import { isThinkingLevel } from "./model-tiers.js";
-import { asRecord, booleanField, isJsonObject, numberField, stringField } from "./narrow.js";
+import { asRecord, booleanField, numberField, stringField } from "./narrow.js";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import type { JsonValue } from "@earendil-works/pi-ai";
 
 /**
  * Capability fields of one persona file — a workspace declaration or a
@@ -831,7 +830,7 @@ export class SubagentManager {
 				usage: { ...snapshot.usage },
 				model: parsedModel?.model,
 				thinkingLevel: parsedModel?.thinking,
-				...(snapshot.lastOutput !== undefined ? { lastActivity: activityPreview(snapshot.lastOutput) } : undefined),
+				...(snapshot.lastOutput !== undefined ? { lastActivity: activityLine(snapshot.lastOutput) } : undefined),
 				lastOutput: snapshot.lastOutput,
 				lastTurnInput: snapshot.lastTurnInput,
 				contextWindow: parsedModel?.model ? this.opts.resolveContextWindow(parsedModel.model) : undefined,
@@ -878,7 +877,7 @@ export class SubagentManager {
 				: { state: "running" as const, lastError: undefined };
 			const next = operationalWith(current, {
 				...lifecycle,
-				lastActivity: `${event.toolName}(${summarizeArgs(isJsonObject(event.args) ? event.args : {})})`.replaceAll(/[\r\n]+/g, " "),
+				lastActivity: toolActivity(event.toolName, event.args),
 				hasSubgroup: event.toolName === "subagent" || event.toolName === "fork"
 					? true
 					: event.toolName === "teardown"
@@ -1007,7 +1006,7 @@ export class SubagentManager {
 			},
 			model: messageModel ?? current.model,
 			thinkingLevel: messageThinkingLevel ?? current.thinkingLevel,
-			...(lastText !== undefined ? { lastActivity: activityPreview(lastText) } : undefined),
+			...(lastText !== undefined ? { lastActivity: activityLine(lastText) } : undefined),
 			lastOutput,
 			lastTurnInput: input + cacheRead + cacheWrite,
 			contextWindow: current.contextWindow ?? (messageModel
@@ -1437,15 +1436,4 @@ function spawnAcknowledgement(agents: AgentSpec[], restoring: boolean, firstStar
 			? `Agents spawned: ${count} (${ids.join(", ")}).`
 			: `Added ${count} (${ids.join(", ")}) to the existing active set.`;
 	return `${spawned} Results will arrive as notifications.\n\nUnless you were explicitly told to do other work after spawning, briefly tell the user what you spawned. Then:\n- If you have useful independent work to do in the meantime, do it.\n- If there is nothing else to do until an agent returns, call wait with agents: "all" instead of ending your turn idle.\n- If the user might want you to take on other work while the agents run but you don't know what, ask them.`;
-}
-
-function summarizeArgs(args: Record<string, JsonValue>): string {
-	if (!args) {return "";}
-	if (args.command) {
-		const command = String(args.command).replaceAll(/[\r\n\t]+/g, " ").replaceAll(/  +/g, " ").trim();
-		return command.length > 40 ? `${command.slice(0, 40)}…` : command;
-	}
-	if (args.path) {return String(args.path);}
-	const keys = Object.keys(args);
-	return keys.length === 0 ? "" : keys.slice(0, 2).join(", ");
 }

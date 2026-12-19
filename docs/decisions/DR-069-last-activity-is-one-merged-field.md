@@ -16,8 +16,7 @@ had different lifecycles for no consumer benefit.
 ## Decision
 `lastActivity` is the single "last thing the agent did" field. Tool
 execution starts write the `tool(args)` summary as before; assistant messages
-now overwrite it with a one-line preview of the message text
-(`activityPreview`, whitespace collapsed, capped at 200 characters). Settle
+overwrite it with the message text collapsed to one line. Settle
 paths (idle, errored, dead) stop clearing it, so a settled child keeps
 showing its final action. `lastOutput` remains internal — parent-facing
 completion payloads, status lines, and output previews still carry the full
@@ -36,8 +35,8 @@ tool command after the agent's final message.
 ## Consequences
 Every surface that reads `lastActivity` — the Pimote panel, the pi TUI
 dashboard, and parent-facing status lines — now shows the latest tool call
-or message text, whichever happened last. Truncation at the source (200
-characters) bounds status lines and panel rows; the full text survives only
-in parent-facing outputs that already carried it. Dropping `lastOutput`
+or message text, whichever happened last. Activity can make snapshots
+larger, but each renderer can fit it to its own width. A fixed character
+limit would discard detail even where it fits. Dropping `lastOutput`
 from the node snapshot is a breaking change for external consumers of the
 Pimote subagent projection.

@@ -1,6 +1,7 @@
 /**
  * Shared formatting helpers for the subagents extension.
  */
+import { asRecord } from "./narrow.js";
 
 /**
  * Format a token count compactly: raw below 1k, one-decimal "k" below 10k,
@@ -14,15 +15,14 @@ export function formatTokenCount(count: number): string {
 	return `${(count / 1_000_000).toFixed(1)}M`;
 }
 
-/** Longest text carried as activity before truncation. */
-const MAX_ACTIVITY_LENGTH = 200;
+export function activityLine(text: string): string {
+	return text.replaceAll(/[\r\n\t ]+/g, " ").trim();
+}
 
-/**
- * One-line preview of the last thing an agent did — a tool call summary or
- * assistant text. Collapses whitespace and caps length so status lines, the
- * TUI dashboard, and Pimote panel cards all render one identical string.
- */
-export function activityPreview(text: string): string {
-	const line = text.replaceAll(/[\r\n\t]+/g, " ").replaceAll(/  +/g, " ").trim();
-	return line.length > MAX_ACTIVITY_LENGTH ? `${line.slice(0, MAX_ACTIVITY_LENGTH)}…` : line;
+export function toolActivity(toolName: string, input: unknown): string {
+	const args = asRecord(input) ?? {};
+	const detail = args.command ? activityLine(String(args.command))
+		: args.path ? String(args.path)
+		: Object.keys(args).join(", ");
+	return `${toolName}(${detail})`.replaceAll(/[\r\n]+/g, " ");
 }

@@ -1363,14 +1363,18 @@ describe("presentation provider", () => {
 		expect(provider.boards.read(team)).toMatchObject([{ kind: "assignment", mentions: ["worker"], message: "restore worker" }]);
 	});
 
-	it("merges the child's last action into one activity field that survives settle", async () => {
+	it("publishes the full command and then the full single-line answer as the child's activity", async () => {
 		const root = await rootSession();
-		root.worker.hooks.onEvent({ type: "tool_execution_start", toolName: "bash", args: { command: "rg lastActivity src" } });
-		settleChild(root.worker, "final answer\nwith a newline");
+		const worker = () => root.provider.snapshot().nodes.find((candidate: any) => key(candidate.path) === key(["worker"]));
+		const command = "agent-browser --session alice-theme-1205 screenshot /tmp/theme.png";
+		root.worker.hooks.onEvent({ type: "tool_execution_start", toolName: "bash", args: { command } });
+		expect(worker().activity).toBe(`bash(${command})`);
 
-		const node = root.provider.snapshot().nodes.find((candidate: any) => key(candidate.path) === key(["worker"]));
+		const answer = "Checked all theme variants. ".repeat(10).trim();
+		settleChild(root.worker, `${answer}\nNo differences found.`);
+		const node = worker();
 		expect(node.state).toBe("idle");
-		expect(node.activity).toBe("final answer with a newline");
+		expect(node.activity).toBe(`${answer} No differences found.`);
 		expect(node.lastOutput).toBeUndefined();
 	});
 });
