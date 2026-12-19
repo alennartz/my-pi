@@ -546,8 +546,10 @@ export async function createManagedChildSession(
 			// construction resolved (a fork's inherited level, a persona pin's).
 			const forcedThinking = typeof forced === "string" ? stripThinkingSuffix(forced).thinking : undefined;
 			const thinkingLevel = forcedThinking ?? config.thinkingLevel ?? modelResult?.thinkingLevel;
+			const bash = await config.scope.services.createChildBash?.(services, childPath);
 			const sessionResult = await createAgentSessionFromServices({
 				services,
+				customTools: bash ? [bash] : undefined,
 				sessionManager: options.sessionManager,
 				...(modelResult?.model ? { model: modelResult.model } : undefined),
 				...(thinkingLevel !== undefined ? { thinkingLevel } : undefined),

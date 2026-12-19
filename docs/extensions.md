@@ -601,6 +601,9 @@ than files:
   `model-only` tools unless a separate policy excludes them. In Pimote, one provider per root supplies
   the hierarchy, controls, and views that borrow existing child sessions.
   Opening, closing, or reconnecting a view does not affect `wait`.
+  When Pimote supplies a local Bash factory, each child gets its own default
+  browser in the root’s browser namespace. Use `agent-browser session list` to
+  find another agent’s browser and `--session <name>` to share it explicitly.
   Use the child's Hold control to keep its result from the parent. The hold
   survives a restart. Release it to deliver the result. A hold cannot withdraw a
   result already offered to Pi. Holds do not block board posts or mentions.

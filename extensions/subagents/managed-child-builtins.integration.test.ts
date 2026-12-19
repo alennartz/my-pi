@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { createBashToolDefinition, SessionManager } from "@earendil-works/pi-coding-agent";
 import { resolveChildToolPolicy } from "./child-tool-policy.js";
 import { SubagentControlPort } from "./control-port.js";
 import { createManagedChildSession } from "./managed-child-session.js";
@@ -40,6 +40,7 @@ afterEach(async () => {
 
 type Options = {
 	server?: boolean;
+	createChildBash?: ChildSessionConfig["scope"]["services"]["createChildBash"];
 	paintExposure?: "direct" | "codemode";
 	replacements?: boolean;
 	settings?: Record<string, unknown>;
@@ -105,7 +106,7 @@ async function createChild(options: Options = {}) {
 			path: ["worker"],
 			identity: { id: "worker", task: "work" },
 			uplink: { subscribe: () => () => undefined } as unknown as BoardPort,
-			services: { boards: new BoardDirectory(), control: new SubagentControlPort(), toolProgress: new RunningToolProgress(), trackRestore: () => undefined, publishTurnStart: async () => undefined, publishTurnEnd: async () => undefined },
+			services: { createChildBash: options.createChildBash, boards: new BoardDirectory(), control: new SubagentControlPort(), toolProgress: new RunningToolProgress(), trackRestore: () => undefined, publishTurnStart: async () => undefined, publishTurnEnd: async () => undefined },
 		},
 		toolPolicy: options.toolPolicy ?? resolveChildToolPolicy({ kind: "default" }),
 		skillPaths: [],
@@ -176,7 +177,28 @@ it("reports a paid branch summary without waiting for another prompt", async () 
 	expect(costs.reduce((total, cost) => total + cost, 0)).toBe(0.25);
 });
 
+const createChildBash: NonNullable<Options["createChildBash"]> = async (services, agentPath) => ({
+	...createBashToolDefinition(services.cwd, {
+		spawnHook: (ctx) => ({ ...ctx, env: { ...ctx.env, AGENT_BROWSER_SESSION: agentPath.join("-") } }),
+	}),
+	renderCall: undefined, renderResult: undefined,
+});
+
 describe("managed child built-in extensions", () => {
+	it("applies the host's Bash defaults across runtime replacement without giving Bash to restricted personas", async () => {
+		const { child } = await createChild({ createChildBash });
+		const sessionName = async () => {
+			const result = await activeTool(child, "bash").execute("name", { command: 'printf %s "$AGENT_BROWSER_SESSION"' });
+			return result.content;
+		};
+		expect(await sessionName()).toEqual([{ type: "text", text: "worker" }]);
+		await child.runtime.newSession();
+		expect(await sessionName()).toEqual([{ type: "text", text: "worker" }]);
+
+		const restricted = await createChild({ createChildBash, toolPolicy: resolveChildToolPolicy({ kind: "persona", tools: ["read"] }) });
+		expect(restricted.child.session.getActiveToolNames()).not.toContain("bash");
+	});
+
 	it("connects registered MCP servers and exposes their tools through codemode and tool search", async () => {
 		const { child, diagnostics } = await createChild({ server: true, settings: { extensions: [mockProviderPath] } });
 		expect(diagnostics).not.toEqual(expect.arrayContaining([expect.stringMatching(/no loaded extension connects MCP/i)]));

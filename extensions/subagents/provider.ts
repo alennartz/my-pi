@@ -23,7 +23,7 @@ import type { AgentNodeSnapshot, AgentSessionRegistry, RegistryEvent } from "./a
 import { addCostBreakdown, costBreakdownFromUsage, isRegisteredAgentNode } from "./agent-session-registry.js";
 import type { SubagentControlPort } from "./control-port.js";
 import { usageOfEntry } from "./session-usage.js";
-import type { ChildTurnListener, ChildTurnSource, ChildTurnStartListener, ChildTurnStartSource } from "./tree-services.js";
+import type { ChildBashFactory, ChildTurnListener, ChildTurnSource, ChildTurnStartListener, ChildTurnStartSource } from "./tree-services.js";
 
 export interface SubagentProviderOptions {
 	registry: AgentSessionRegistry;
@@ -35,6 +35,8 @@ export interface SubagentProviderOptions {
 /** The root provider plus the owner-side lifecycle calls it does not expose. */
 export type OwnedSubagentProvider = SubagentPresentationProvider & {
 	readonly boards?: BoardDirectory["feed"];
+	setChildBashFactory(factory: ChildBashFactory): void;
+	createChildBash: ChildBashFactory;
 	subscribeTurnStart(listener: ChildTurnStartListener): () => void;
 	publishTurnStart(source: ChildTurnStartSource): Promise<void>;
 	subscribeTurnEnd(listener: ChildTurnListener): () => void;
@@ -69,6 +71,7 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 	const turnStartListeners = new Set<ChildTurnStartListener>();
 	const turnEndListeners = new Set<ChildTurnListener>();
 	const leases = new Set<LeaseRecord>();
+	let childBash: ChildBashFactory | undefined;
 	let sequence = 0;
 	let closed = false;
 	let rootRestored = false;
@@ -285,6 +288,14 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 			return () => {
 				listeners.delete(listener);
 			};
+		},
+
+		setChildBashFactory(factory) {
+			childBash = factory;
+		},
+
+		async createChildBash(services, path) {
+			return childBash?.(services, path);
 		},
 
 		subscribeTurnStart(listener) {
