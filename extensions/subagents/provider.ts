@@ -294,8 +294,8 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 			childBash = factory;
 		},
 
-		async createChildBash(services, path) {
-			return childBash?.(services, path);
+		async createChildBash(services, path, sections) {
+			return childBash?.(services, path, sections);
 		},
 
 		subscribeTurnStart(listener) {

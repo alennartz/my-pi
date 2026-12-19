@@ -4,7 +4,7 @@ import type { AgentPath } from "./agent-path.js";
 import type { SubagentControlPort } from "./control-port.js";
 import type { RunningToolProgress } from "./tool-progress.js";
 
-export type ChildBashFactory = (services: AgentSessionServices, path: AgentPath) => Promise<ToolDefinition | undefined>;
+export type ChildBashFactory = (services: AgentSessionServices, path: AgentPath, sections: Record<string, string>) => Promise<ToolDefinition | undefined>;
 
 export type ChildTurnStartSource = Readonly<{
 	sessionId: string;

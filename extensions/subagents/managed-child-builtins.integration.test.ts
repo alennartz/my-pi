@@ -177,14 +177,29 @@ it("reports a paid branch summary without waiting for another prompt", async () 
 	expect(costs.reduce((total, cost) => total + cost, 0)).toBe(0.25);
 });
 
-const createChildBash: NonNullable<Options["createChildBash"]> = async (services, agentPath) => ({
-	...createBashToolDefinition(services.cwd, {
-		spawnHook: (ctx) => ({ ...ctx, env: { ...ctx.env, AGENT_BROWSER_SESSION: agentPath.join("-") } }),
-	}),
-	renderCall: undefined, renderResult: undefined,
-});
+const createChildBash: NonNullable<Options["createChildBash"]> = async (services, agentPath, sections) => {
+	sections["agent-browser"] = "Use the assigned browser.";
+	return {
+		...createBashToolDefinition(services.cwd, {
+			spawnHook: (ctx) => ({ ...ctx, env: { ...ctx.env, AGENT_BROWSER_SESSION: agentPath.join("-") } }),
+		}),
+		renderCall: undefined, renderResult: undefined,
+	};
+};
 
 describe("managed child built-in extensions", () => {
+	it.each([["bash"], ["read"]])("includes host shell sections only for a child with Bash (allowed: %s)", async (tool) => {
+		const { child } = await createChild({
+			createChildBash,
+			settings: { extensions: [mockProviderPath], defaultProvider: "mock", defaultModel: "mock" },
+			toolPolicy: resolveChildToolPolicy({ kind: "persona", tools: [tool] }),
+		});
+		await child.session.prompt('mock:\ntext "done"');
+		const system = child.session.messages.find((message) => message.role === "system");
+		expect(system).toBeDefined();
+		expect(system?.sections?.["agent-browser"]).toEqual(tool === "bash" ? expect.stringContaining("Use the assigned browser.") : undefined);
+	});
+
 	it("applies the host's Bash defaults across runtime replacement without giving Bash to restricted personas", async () => {
 		const { child } = await createChild({ createChildBash });
 		const sessionName = async () => {

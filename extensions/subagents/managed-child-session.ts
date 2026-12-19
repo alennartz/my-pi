@@ -475,7 +475,13 @@ export async function createManagedChildSession(
 				})
 				: undefined;
 			const subagents = createSubagentsExtension(config.scope);
+			const shellSections: Record<string, string> = {};
 			const scopedExtension: ExtensionFactory = (pi) => {
+				pi.on("before_agent_start", (event) => {
+					if (pi.getActiveTools().includes("bash")) {
+						Object.assign(event.systemPromptOptions.sections, shellSections);
+					}
+				});
 				pi.on("turn_start", async (_event, ctx) => {
 					const sessionFile = ctx.sessionManager.getSessionFile();
 					await config.scope.services.publishTurnStart({
@@ -546,7 +552,7 @@ export async function createManagedChildSession(
 			// construction resolved (a fork's inherited level, a persona pin's).
 			const forcedThinking = typeof forced === "string" ? stripThinkingSuffix(forced).thinking : undefined;
 			const thinkingLevel = forcedThinking ?? config.thinkingLevel ?? modelResult?.thinkingLevel;
-			const bash = await config.scope.services.createChildBash?.(services, childPath);
+			const bash = await config.scope.services.createChildBash?.(services, childPath, shellSections);
 			const sessionResult = await createAgentSessionFromServices({
 				services,
 				customTools: bash ? [bash] : undefined,

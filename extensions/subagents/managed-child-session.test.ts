@@ -229,6 +229,7 @@ function makeConfig(
 		scope: {
 			kind: "child",
 			registry,
+			services: {} as ChildSessionConfig["scope"]["services"],
 			path: ["researcher", "worker"],
 			identity: {
 				id: "worker",

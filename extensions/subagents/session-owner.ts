@@ -544,7 +544,7 @@ class SubagentSessionOwner {
 					control: new SubagentControlPort(),
 					boards: new BoardDirectory(),
 					toolProgress: new RunningToolProgress(),
-					createChildBash: async (services, path) => rootProvider.current?.createChildBash(services, path),
+					createChildBash: async (services, path, sections) => rootProvider.current?.createChildBash(services, path, sections),
 					trackRestore: (restore) => rootProvider.current?.trackRestore(restore),
 					publishTurnStart: (source) => rootProvider.current?.publishTurnStart(source) ?? Promise.resolve(),
 					publishTurnEnd: (source) => rootProvider.current?.publishTurnEnd(source) ?? Promise.resolve(),
