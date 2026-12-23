@@ -2,14 +2,16 @@
 description: Unlessh all the sickos against your target
 argument-hint: "[victim]"
 ---
-Run all the Sickos concurrently as independent reviewers.
 
-The optional extra context is:
+Run all the Sickos concurrently
 
-<user-context>
-$ARGUMENTS
-</user-context>
+<sicko-task>
+$@
+</sicko-task>
 
-If the block contains non-whitespace text, forward its exact contents to each Sicko's task. Do not paraphrase or alter it. If the block is empty, simply tell them to "let loose" ad their task
+## Steps
 
-After all three return, report each result under its Sicko name. Preserve every `MUST KILL` flag. Note overlapping findings without counting them twice. Report any agent failure instead of implying full coverage.
+1. If `sicko-task` contains non-whitespace text, forward its exact contents to each Sicko's task. Do not paraphrase or alter it. If the block is empty, send exactly: "let loose, full repo".
+2. After all return, send a default subagent to address all the `MUST KILL` from `comment-sicko` or `documentation-sicko` and `test-sicko`
+3. In the mean time, address the `MUST-KILL` findings from spaghetti-sicko with the user
+
