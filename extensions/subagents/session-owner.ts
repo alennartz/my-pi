@@ -949,7 +949,6 @@ class SubagentSessionOwner {
 				"Call subagent again to add agents to a running set. New agents join the running infrastructure.",
 				"After a subagent call, do not repeat the delegated work. To collect all child results, call wait with agents set to \"all\".",
 				"Prefer `subagent` over `fork` when the work needs multiple coordinated agents, specialized agents, or a clean slate. Prefer `fork` when you want a copy of your current session context to explore a side quest without bloating your primary context.",
-				"Read the orchestrating-agents skill before splitting work across subagents.",
 			],
 			parameters: SubagentParamsSchema,
 			executionMode: "sequential",
