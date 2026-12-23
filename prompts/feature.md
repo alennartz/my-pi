@@ -5,12 +5,9 @@ description: Lightweight conversation arc for doing features
 
 Follow this arc for our conversation:
 
-1. Problem Space Exploration ( are we solving the right problem?)
-   a. what problem(s) are we solving? (challenge and push back on assumptions here)
-   b. who has these problems?
-   c. what are their real goals? 
+1. Problem Space Exploration (Brainstorm)
 2. Solution Space Exploration
-  a. Architecture: Technologies, Modules & Inter Module Contracts
+  a. Architecture: Technologies, Modules & Inter Module Contracts (consult existing decision records under `docs/decisions/`)
   b. Model: Domain Models & Invariants
 3. Test Design & Implementation
   a. Write failing tests against inter module contract abstractions only. no implementation 

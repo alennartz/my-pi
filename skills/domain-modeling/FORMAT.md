@@ -1,5 +1,3 @@
-# glossary.md Format
-
 ## Structure
 
 ```md

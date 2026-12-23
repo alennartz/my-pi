@@ -1,6 +1,6 @@
 ---
 name: decision-records
-description: "Write and manage decision records (DRs). Use when a significant technical or design decision has been made and its rationale should be preserved, or when the user asks to record, update, or supersede a decision. Also invoked as a delegate from cleanup. Owns format, quality bar, numbering, supersession mechanics, and file conventions."
+description: Write and manage decision records (DRs). Use whenever you are asked to record decisions behind things. Use if decisions are no longer true
 ---
 
 # Decision Records

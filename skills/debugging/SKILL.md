@@ -1,6 +1,6 @@
 ---
 name: debugging
-description: "Root-cause debugging discipline. Use whenever the user describes a symptom — anything broken, wrong, or unexpected — rather than requesting a specific change. Also use when stuck: a fix didn't hold, or attempts are looping. Enforces root cause investigation before any fix."
+description: Trigger when the user says to `debug`
 ---
 
 # Systematic Debugging
