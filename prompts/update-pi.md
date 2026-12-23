@@ -21,3 +21,4 @@ Audit the upgrade path for pi and its related npm packages from the version curr
 
 - The pi coding agent is part of the following mono repo https://github.com/earendil-works/pi.git
 - The full changelog for pi coding agent is in that repo and can be downloaded from a link you can render from the following template with the version you want: https://raw.githubusercontent.com/earendil-works/pi/refs/tags/v{version}/packages/coding-agent/CHANGELOG.md This file will have the ENtire change log from the start and be quite large you will need to find just eh parts you want. the file has headers in this format you can use to help you "## [{version}] - {date yyyy-mm-dd}"
+- Always check for js patches against the libraries and make sure they are still OK after the update
