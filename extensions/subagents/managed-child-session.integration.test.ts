@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Type } from "typebox";
 import { createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, createEventBus, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { CreateAgentSessionRuntimeFactory } from "@earendil-works/pi-coding-agent";
 import { discoverProvider } from "@pimote/sdk/subagents";
@@ -286,19 +287,26 @@ it("loads host inline extensions for new and restored descendants", async () => 
 	const workspace = makeWorkspace();
 	const nestedCwd = path.join(workspace.cwd, "nested");
 	fs.mkdirSync(nestedCwd);
+	fs.writeFileSync(path.join(nestedCwd, "AGENTS.md"), "---\nkind: persona\nname: scoped-scout\ntools: read\n---\nInspect the workspace.");
 	const starts: { path: AgentPath; cwd: string; actualCwd: string; reason: string; tools: string[] }[] = [];
 	const install = (provider: SubagentPresentationProvider) => {
 		const host = provider as SubagentPresentationProvider & Pick<OwnedSubagentProvider, "setChildExtensionFactory">;
 		host.setChildExtensionFactory(({ cwd, path }) => [
 			{ name: "host-fixture", factory: (pi) => {
+				pi.registerTool({
+					name: "host_probe", label: "Host probe", description: "Confirm the host extension is loaded.",
+					exposure: "direct", parameters: Type.Object({}),
+					async execute() { return { content: [{ type: "text", text: "loaded" }], details: undefined }; },
+				});
 				pi.on("session_start", (event, ctx) => {
-					starts.push({ path, cwd, actualCwd: ctx.cwd, reason: event.reason, tools: pi.getActiveTools() });
+					starts.push({ path, cwd, actualCwd: ctx.cwd, reason: event.reason, tools: pi.getAllTools().map(({ name }) => name) });
 				});
 			} },
 		]);
 	};
 	const expected = (reason: string) => [
-		expect.objectContaining({ path: ["worker"], cwd: workspace.cwd, actualCwd: workspace.cwd, reason }),
+		expect.objectContaining({ path: ["worker"], cwd: workspace.cwd, actualCwd: workspace.cwd, reason,
+			tools: expect.arrayContaining(["host_probe"]) }),
 		expect.objectContaining({ path: ["worker", "scout"], cwd: nestedCwd, actualCwd: nestedCwd, reason,
 			tools: expect.arrayContaining(["board_read"]) }),
 	];
@@ -320,6 +328,9 @@ it("loads host inline extensions for new and restored descendants", async () => 
 	const reopened = await openRoot(workspace, { sessionFile: rootFile, onProvider: install });
 	try {
 		await vi.waitFor(() => expect(starts).toEqual(expect.arrayContaining(expected("resume"))), { timeout: 10_000 });
+		const restricted = starts.filter((start) => start.path.length === 2);
+		expect(restricted.map(({ reason }) => reason)).toEqual(["startup", "resume"]);
+		for (const { tools } of restricted) {expect(tools).not.toContain("host_probe");}
 	} finally {
 		await reopened.runtime.dispose();
 	}
