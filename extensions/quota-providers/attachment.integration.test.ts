@@ -108,7 +108,7 @@ export default { async getUsage() { return {
 	const ctx = { cwd: dir, isProjectTrusted: () => projectTrust ?? true, modelRegistry: registry, sessionManager: manager, hasUI: false, ui: { notify: vi.fn(), setStatus: vi.fn() }, model: model("standard", id) };
 	await events.get("session_start")?.({}, ctx);
 	cleanups.push(async () => { await events.get("session_shutdown")?.({}, ctx); });
-	return { id, registry, native, other, before, events, commands, ctx, cacheDir, pi };
+	return { id, registry, runtime, native, other, before, events, commands, ctx, cacheDir, pi };
 }
 
 function snapshot(spend: number, limitId?: string) {
@@ -191,6 +191,38 @@ describe("quota attachments through the provider registry", () => {
 		const untrusted = await setup("native", [snapshot(10)], {}, true, {}, false);
 		expect(() => stream(trusted.registry, trusted.id)).toThrow(/quota/i);
 		expect(stream(untrusted.registry, untrusted.id)).toBe("native-result");
+	});
+
+	it("uses the reloaded soft-cap policy in existing sessions sharing a model runtime", async () => {
+		const { id, registry, runtime, events, ctx, pi } = await setup("native", [snapshot(6)]);
+		const siblingRegistry = new ModelRegistry(runtime);
+		const siblingEvents = new Map<string, Handler>();
+		const siblingCommands = new Map<string, any>();
+		const siblingCtx = { ...ctx, modelRegistry: siblingRegistry, sessionManager: { getSessionId: () => "sibling" } };
+		await quotaExtension({
+			...pi,
+			on: (name: string, handler: Handler) => siblingEvents.set(name, handler),
+			registerCommand: (name: string, command: any) => siblingCommands.set(name, command),
+		} as any);
+		await siblingEvents.get("session_start")?.({}, siblingCtx);
+		cleanups.push(async () => { await siblingEvents.get("session_shutdown")?.({}, siblingCtx); });
+		expect(() => stream(siblingRegistry, id, "standard", "sibling")).toThrow(/quota soft cap exceeded/i);
+
+		await events.get("session_shutdown")?.({}, ctx);
+		writeFileSync(join(ctx.cwd, "quota-providers.json"), JSON.stringify({ providers: { [id]: { enforceSoftCap: false } } }));
+		events.clear();
+		await quotaExtension(pi as any);
+		await events.get("session_start")?.({}, ctx);
+		expect(stream(registry, id)).toBe("native-result");
+
+		await siblingEvents.get("agent_start")?.({}, siblingCtx);
+		expect(stream(siblingRegistry, id, "standard", "sibling")).toBe("native-result");
+		expect(stream(registry, id)).toBe("native-result");
+
+		await siblingCommands.get("quota").handler("", siblingCtx);
+		const status = stripVTControlCharacters(siblingCtx.ui.notify.mock.lastCall?.[0]);
+		expect(status).toContain("$6/$10");
+		expect(status).not.toContain("soft cap");
 	});
 
 	it("removes an attachment when its package is no longer discovered after reload", async () => {

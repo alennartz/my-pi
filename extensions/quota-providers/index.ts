@@ -296,6 +296,13 @@ const refreshHooksSlot = new GlobalSlot<KeyedLookup<object, { afterRefresh: () =
 	() => new WeakMap<object, { afterRefresh: () => void; generation: number }>(),
 );
 
+type QuotaPolicies = ReadonlyMap<string, QuotaPolicy>;
+const quotaPoliciesSlot = new GlobalSlot<KeyedLookup<string, QuotaPolicies>>(
+	"my-pi.quota-provider-policies",
+	(value): value is KeyedLookup<string, QuotaPolicies> => isKeyedLookup<string, QuotaPolicies>(value),
+	() => new Map<string, QuotaPolicies>(),
+);
+
 function providerStateStores(): ProviderStateStores {
 	return providerStateStoresSlot.value();
 }
@@ -313,9 +320,7 @@ export default async function quotaProvidersExtension(pi: ExtensionAPI): Promise
 	const agentDir = resolveAgentDir();
 	const configPath = join(agentDir, "quota-providers.json");
 	const runnerPath = fileURLToPath(new URL("./runner.mjs", import.meta.url));
-	const { attachments, warnings } = loadQuotaAttachments(configPath);
-	for (const warning of warnings) {console.warn(warning);}
-
+	const quotaPolicies = quotaPoliciesSlot.value();
 	const providerRecords: RecordWithRunner[] = [];
 	const providerIdToRecord = new Map<string, RecordWithRunner>();
 	let initialization: Promise<void> | undefined;
@@ -324,9 +329,13 @@ export default async function quotaProvidersExtension(pi: ExtensionAPI): Promise
 	async function initializeSources(ctx: ExtensionContext): Promise<void> {
 		if (initialization) {return initialization;}
 		initialization = (async () => {
+			const config = loadQuotaAttachments(configPath);
+			for (const warning of config.warnings) {console.warn(warning);}
+			const overrides = new Map(config.attachments.map((attachment) => [attachment.providerId, attachment]));
+			quotaPolicies.set(configPath, new Map(config.attachments.map(({ providerId, policy }) => [providerId, policy])));
+
 			const { sources, warnings } = await discoverQuotaSources(ctx.cwd, agentDir, ctx.isProjectTrusted());
 			for (const warning of warnings) {console.warn(warning);}
-			const overrides = new Map(attachments.map((attachment) => [attachment.providerId, attachment]));
 			for (const [providerId, override] of overrides) {
 				if (override.enabled && !sources.has(providerId)) {
 					console.warn(`quota-providers: skipping "${providerId}" — no quota source discovered`);
@@ -353,7 +362,10 @@ export default async function quotaProvidersExtension(pi: ExtensionAPI): Promise
 					modulePath,
 					configPath,
 					paths: cachePaths(agentDir, providerId),
-					policy: overrides.get(providerId)?.policy ?? POLICY_DEFAULTS,
+					get policy() {
+						// Other sessions can reattach guards after this session reloads.
+						return quotaPolicies.get(configPath)?.get(providerId) ?? POLICY_DEFAULTS;
+					},
 					hasUsageSeam: true,
 					runnerPath,
 					hostAliases,
