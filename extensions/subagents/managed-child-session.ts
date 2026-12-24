@@ -518,6 +518,7 @@ export async function createManagedChildSession(
 					{ name: "codemode", factory: createCodemodeExtension(), replaceable: true, builtin: true },
 					{ name: "tool-search", factory: createToolSearchExtension(), replaceable: true, builtin: true },
 					{ name: "mcp", factory: createMcpExtension(), replaceable: true, builtin: true },
+					...(config.scope.services.createChildExtensions?.({ cwd: effectiveCwd, path: [...childPath] }) ?? []),
 				],
 				extensionsOverride: createExtensionsOverride,
 				// `noSkills` (persona-declared set) or a non-empty list pins the exact
