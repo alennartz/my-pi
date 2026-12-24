@@ -23,7 +23,7 @@ import type { AgentNodeSnapshot, AgentSessionRegistry, RegistryEvent } from "./a
 import { addCostBreakdown, costBreakdownFromUsage, isRegisteredAgentNode } from "./agent-session-registry.js";
 import type { SubagentControlPort } from "./control-port.js";
 import { usageOfEntry } from "./session-usage.js";
-import type { ChildBashFactory, ChildTurnListener, ChildTurnSource, ChildTurnStartListener, ChildTurnStartSource } from "./tree-services.js";
+import type { ChildBashFactory, ChildExtensionFactory, ChildTurnListener, ChildTurnSource, ChildTurnStartListener, ChildTurnStartSource } from "./tree-services.js";
 
 export interface SubagentProviderOptions {
 	registry: AgentSessionRegistry;
@@ -37,6 +37,8 @@ export type OwnedSubagentProvider = SubagentPresentationProvider & {
 	readonly boards?: BoardDirectory["feed"];
 	setChildBashFactory(factory: ChildBashFactory): void;
 	createChildBash: ChildBashFactory;
+	setChildExtensionFactory(factory: ChildExtensionFactory): void;
+	createChildExtensions: ChildExtensionFactory;
 	subscribeTurnStart(listener: ChildTurnStartListener): () => void;
 	publishTurnStart(source: ChildTurnStartSource): Promise<void>;
 	subscribeTurnEnd(listener: ChildTurnListener): () => void;
@@ -72,6 +74,7 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 	const turnEndListeners = new Set<ChildTurnListener>();
 	const leases = new Set<LeaseRecord>();
 	let childBash: ChildBashFactory | undefined;
+	let childExtensionFactory: ChildExtensionFactory | undefined;
 	let sequence = 0;
 	let closed = false;
 	let rootRestored = false;
@@ -296,6 +299,14 @@ export function createSubagentProvider(options: SubagentProviderOptions): OwnedS
 
 		async createChildBash(services, path, sections) {
 			return childBash?.(services, path, sections);
+		},
+
+		setChildExtensionFactory(factory) {
+			childExtensionFactory = factory;
+		},
+
+		createChildExtensions(context) {
+			return childExtensionFactory?.(context) ?? [];
 		},
 
 		subscribeTurnStart(listener) {
